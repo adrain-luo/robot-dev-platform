@@ -1,4 +1,5 @@
 {
+  "serial": "12364",
   "robot": "g1d",
   "network_interface": "enp86s0",
   "unitree_sdk_path": null,

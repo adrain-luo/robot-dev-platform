@@ -3,7 +3,8 @@
 几何的组织（每个连杆若干「块」，每块一个 coal 凸体）：
 - 手臂各节：这节所有球 / 胶囊的凸包（一块）——比几百个小球少算得多；凸包把凹处也包进去，所以偏保守
   （实测和内置模型比中位差 0.3 mm、最大 3 cm 左右，只会多拦不会少拦）；
-- 末端胶囊（法兰 → TCP）：单独一块 coal.Capsule，不并进腕的凸包（不然整个腕到 TCP 都被包成一大块）；
+- 末端：没有末端模型时是一根胶囊（法兰 → TCP），单独一块 coal.Capsule；有末端模型（STL）时每段一个凸包。
+  都不并进腕的凸包（不然整个腕到 TCP 都被包成一大块）；
 - 身体：每根凸多边形柱一块。
 粗筛：每块一个包围球，连杆对的所有块对一次用 numpy 算间隙；只有间隙 < near 的块对才调 coal.distance。
 返回值语义和 CollisionModel.evaluate 一致：≥ near 的给包围球间隙（真实距离的下界），细算的结果封顶 near。
@@ -73,7 +74,7 @@ class CoalModel(CollisionModel):
 
         arm_set = {l for v in self.arm_links.values() for l in v}
         dirs = _fib_dirs()
-        tool_ids = set(self._tool_prim_ids())
+        tool_ids = set(self.tool_src)
         geoms, plink, pc, pr, pT = [], [], [], [], []
         # 三维显示：手臂各节画凸包（不再画那几百个球），这些图元下标在 geometry() 里跳过
         self.hull_prims: set = set()
@@ -102,12 +103,19 @@ class CoalModel(CollisionModel):
                     P = np.r_[self.A[i] + self.R[i] * dirs, self.B[i] + self.R[i] * dirs]
                     add(_convex(P), li, P, np.eye(4))
             for i in ids:
-                if self.is_poly[i]:
+                if self.is_poly[i] and not (i in tool_ids and self.tool_src[i].get("hull")):
                     p = self.prism_src[i]
                     V, F = prism_poly(p), prism_frame(p)
                     z0, z1 = (float(v) for v in p["z"])
                     P = np.array([F @ [u, v, w] for (u, v) in V for w in (z0, z1)], dtype=float)
                     add(_convex(P), li, P, np.eye(4))
+                elif i in tool_ids and self.tool_src[i].get("hull"):
+                    # 末端模型的一段：直接用这段的凸包；三维也按它画
+                    P = np.asarray(self.tool_src[i]["hull"], dtype=float)
+                    g = _convex(P)
+                    add(g, li, P, np.eye(4))
+                    self.hull_prims.add(int(i))
+                    self.hull_display.setdefault(link, []).append({"hull": hull_mesh(g), "tool": True})
                 elif i in tool_ids:
                     d = self.B[i] - self.A[i]
                     L = float(np.linalg.norm(d))
@@ -129,19 +137,6 @@ class CoalModel(CollisionModel):
         self._req.enable_signed_distance = True
         self._res = coal.DistanceResult()
         self._index_pairs()
-
-    def _tool_prim_ids(self):
-        """末端胶囊（tool_prims 加在各连杆列表最前面）在图元数组里的下标。"""
-        from robot_platform.collision.model import tool_prims
-
-        tp = tool_prims(self.spec, self.tools)
-        out = []
-        for link, lst in tp.items():
-            if link not in self.prim_links:
-                continue
-            ids = np.nonzero(self.owner == self.prim_links.index(link))[0]
-            out.extend(int(i) for i in ids[:len(lst)])
-        return out
 
     def set_pairs(self, pairs) -> None:
         super().set_pairs(pairs)

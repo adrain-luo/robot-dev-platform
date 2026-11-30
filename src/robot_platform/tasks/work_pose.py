@@ -145,6 +145,7 @@ class WorkPoseSession:
         self.arm = ""
         self.R_lock: Optional[np.ndarray] = None
         self.q_seed: Optional[np.ndarray] = None  # 记下/调用时的关节角，供多初值 IK
+        self.q_saved: Optional[np.ndarray] = None  # 姿态文件里记录时的关节角（逆解撞自身时换它当参照）
         self.note = ""
         self.free = ""  # 见 FREE_MODES
         self.ik_mode = _read_ik_mode()
@@ -186,6 +187,7 @@ class WorkPoseSession:
         self.arm = ""
         self.R_lock = None
         self.q_seed = None
+        self.q_saved = None
         self.note = ""
         self.free = ""
         return self.status()
@@ -270,6 +272,11 @@ class WorkPoseSession:
         self.note = str(doc.get("note") or "")
         self.free = check_free(doc.get("free"))
         self.q_seed = None
+        self.q_saved = None
+        if doc.get("q_rad") is not None:
+            qs = np.asarray(doc["q_rad"], dtype=float).reshape(-1)
+            if np.all(np.isfinite(qs)):
+                self.q_saved = qs
         for cand in (q_now, doc.get("q_rad")):
             if cand is None:
                 continue

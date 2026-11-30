@@ -310,3 +310,42 @@ def test_status_reports_loop_rate(rig):
     time.sleep(0.5)
     hz = loop.status()["loop_hz"]
     assert hz is not None and 50 < hz < 130
+
+
+def test_waypoints_detour_blocked_leg(rig):
+    """连着走的几段里某段直线会撞：开 detour 就给那段接上绕行折线（不停），不开就拦。"""
+    from robot_platform.collision.guard import CollisionBlocked
+
+    _profile, _backend, _rec, loop = rig
+    loop.engage()
+    n = len(_cmd(loop, "right"))
+    q0 = _cmd(loop, "right")
+    via = q0 + 0.05
+    goal = q0 + 0.02
+    mid = q0 + np.r_[0.08, np.zeros(n - 1)]
+
+    class FakeGuard:
+        enabled = True
+        detour = True
+        last_plan = None
+        calls = []
+
+        def check_move(self, arm, a, b, others, external=True):
+            self.calls.append(("check", external))
+            if np.allclose(b, via):
+                raise CollisionBlocked("去提升点路上会撞")
+            return {"checked": True}
+
+        def plan_move(self, arm, a, b, others, limits, external=True):
+            self.calls.append(("plan", external))
+            self.last_plan = {"ok": True, "waypoints": 1}
+            return {"path": [mid.tolist(), b.tolist()]}
+
+    g = loop.collision_guard = FakeGuard()
+    with pytest.raises(CollisionBlocked):
+        loop.set_waypoints([via, goal], arm="right", externals=[True, False])
+    plans = loop.set_waypoints([via, goal], arm="right", externals=[True, False], detour=True)
+    assert len(plans) == 1 and plans[0]["segment"] == 0
+    assert ("plan", True) in g.calls and ("check", False) in g.calls  # 第二段照旧只查自碰撞
+    _wait_reached(loop, "right", np.clip(goal, *np.asarray(loop._arm("right").limits).T), timeout_s=8.0)
+    loop.collision_guard = None

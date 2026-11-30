@@ -6,6 +6,8 @@
 - 立柱：HeightAdjust 的 vz 乘官方满速 76.5 mm/s 积分，夹在零位到最大行程之间。
 - 指令话题占用检测：本程序发的帧回环给 CmdMonitor（和真机 DDS 一样自己也收得到）；
   `simulate_foreign(hz)` 模拟另一个程序在发令，测试接管拒绝与页面标红。
+- 手上挂东西：`simulate_load({电机: 力矩})` 给这些电机加一份常值外力矩（吸住物体的重量），
+  电机就按 kp 往下坠 τ/kp，力矩估计里多出这一份（测吸后称重用；补偿后不会真的抬回，只是近似）。
 - 初始姿态：两臂取 robot.json 的 home_q，腰 0，立柱在行程中段；有腿的机型摆成屈膝站姿。
 """
 
@@ -63,6 +65,7 @@ class MockRobot:
                     self.q[i] = q
         self._cmd: Optional[Dict[str, List[float]]] = None
         self._cmd_t = 0.0
+        self.extra_tau: Dict[int, float] = {}  # 外加常值负载力矩（N·m），按 kp 坠下去
         self.last_t = time.monotonic()
         lift = profile.lift
         self.lift_height = 0.0 if lift is None else lift.height_zero_m + 0.5 * lift.stroke_max_m
@@ -107,7 +110,8 @@ class MockRobot:
         for i in range(len(self.q)):
             q_old = self.q[i]
             if cmd is not None and i < len(cmd["q"]) and cmd["kp"][i] > 0.0:
-                self.q[i] = q_old + alpha * (cmd["q"][i] - q_old)
+                aim = cmd["q"][i] - self.extra_tau.get(i, 0.0) / cmd["kp"][i]
+                self.q[i] = q_old + alpha * (aim - q_old)
             self.dq[i] = (self.q[i] - q_old) / dt
             if cmd is not None and i < len(cmd["q"]):
                 self.tau[i] = (cmd["kp"][i] * (cmd["q"][i] - self.q[i])
@@ -310,6 +314,11 @@ class MockBackend(Backend):
                 self._monitor.on_message(0x5A5A0000 + k, weight=weight, kp_max=kp)
 
         threading.Thread(target=_run, name="mock-foreign", daemon=True).start()
+
+    def simulate_load(self, motor_tau: Dict[int, float]) -> None:
+        """给这些电机挂上常值负载力矩（空字典 = 卸掉）。"""
+        with self.robot._lock:
+            self.robot.extra_tau = {int(k): float(v) for k, v in (motor_tau or {}).items()}
 
     def lift_reader(self) -> LiftReader:
         if self.profile.lift is None:

@@ -25,6 +25,7 @@ INSTANCE_FILE = "instance.json"
 # 实例内各类数据的位置（相对实例根目录）
 LAYOUT: Dict[str, str] = {
     "tcp_results": "calib/tcp",
+    "tool_models": "calib/tool_models",
     "work_poses": "calib/work_poses",
     "spatial_points": "calib/spatial_points",
     "handeye_results": "calib/handeye",
@@ -36,13 +37,16 @@ LAYOUT: Dict[str, str] = {
     "runtime_lock": "state/runtime_lock.json",
     "pose_ik_mode": "state/pose_ik_mode.json",
     "collision_config": "state/collision.json",
+    "tcp_speed": "state/tcp_speed.json",
     "handeye_config": "state/handeye.json",
     "lidar_config": "state/lidar.json",
+    "obstacles_config": "state/obstacles.json",
     "handeye_sessions": "data/handeye",
     "clouds": "data/clouds",
     "board_touch": "data/board_touch",
     "measure": "data/measure",
     "validate": "data/validate",
+    "workflow_reports": "data/workflow_reports",
 }
 
 # 改成实例之前，这些数据散在仓库各模块下的位置（相对仓库根目录）。

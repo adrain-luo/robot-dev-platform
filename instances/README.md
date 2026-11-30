@@ -7,7 +7,7 @@
 
 ```
 instances/<名字>/
-├── instance.json        机型名 robot、网卡、DDS 域、默认限速
+├── instance.json        设备序号 serial、机型名 robot、网卡、DDS 域、默认限速
 ├── calib/               标定结果（进 git）
 │   ├── tcp/             TCP，_active.json 记各臂当前调用
 │   ├── work_poses/      工作姿态，按 TCP 分目录
@@ -39,6 +39,12 @@ instances/<名字>/
 `--backend mock` 不指定实例时用一个空的临时实例，退出即删，不碰任何真实机器的数据。
 
 ## 新机器
+
+标定数据（手眼、TCP、负载、零点等）按机器绑定，同型号的机器也不能共用。一台机器一个实例，名字建议带序号（如 `bwt-g1d-<序号>`），并在 instance.json 里写 `serial`。
+
+| 实例 | 机型 | 序号 |
+|---|---|---|
+| bwt-g1d1 | g1d | 12364 |
 
 ```bash
 mkdir -p instances/<名字>

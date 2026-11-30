@@ -124,6 +124,7 @@ function flash(text, ok) {
   const el = $("msg");
   el.className = ok ? "ok" : "err";
   el.textContent = text;
+  el.title = text; // 鼠标停上去看全文
 }
 
 async function post(path, body) {

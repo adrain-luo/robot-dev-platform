@@ -128,6 +128,8 @@ def main() -> int:
             APP.handeye.close()
         if APP.lidar:
             APP.lidar.close()
+        if getattr(APP, "perception", None):
+            APP.perception.close()  # 被 SIGTERM 杀时走不到这里：子进程读到 stdin 关闭也会自己退
         if APP.loop:
             APP.loop.shutdown()
         backend.close()

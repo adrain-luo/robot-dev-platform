@@ -40,13 +40,23 @@ class CollisionMixin:
                     model, {n: lay.joint_names for n, lay in self.profile.arms.items()}, self._collision_body_q,
                     source=(self.profile.urdf, self.settings.base_link), tools_fn=self._collision_tools,
                 )
+                self._hook_external(self._collision_guard)
         except Exception:  # noqa: BLE001  模型坏了不影响别的功能，只是不查
             traceback.print_exc()
             self._collision_guard = None
 
+    def _hook_external(self, g) -> None:
+        """外部避障：闸门从「外部障碍」取体素；按闸门的设置开 / 关后台采集。"""
+        obs = getattr(self, "obstacles", None)
+        if obs is None:
+            return
+        g.obstacles_fn = obs.gate_obstacles
+        obs.set_gate(g.external)
+
     def _collision_tools(self) -> tuple:
         """各手当前生效的 TCP（腕末端连杆系下的点）；没生效的手不给，末端就只有腕。"""
         from robot_platform.calib import tcp as tcp_calib
+        from robot_platform.collision.tool_geom import model_ref_for
 
         out = []
         for arm, lay in self.profile.arms.items():
@@ -55,7 +65,9 @@ class CollisionMixin:
             if str(doc.get("arm") or "") != arm or tcp is None:
                 continue
             link = str(doc.get("tip_link") or lay.tip_link)
-            out.append((link, tuple(float(v) for v in tcp)))
+            # TCP 记着末端模型（STL 选点）：碰撞体按模型外形（切段的凸包 / 胶囊），不再是法兰→TCP 一根胶囊
+            ref = model_ref_for(str(doc.get("tool_model") or ""))
+            out.append((link, tuple(float(v) for v in tcp), *([ref] if ref else [])))
         return tuple(out)
 
     def _collision_body_q(self) -> Dict[str, float]:
@@ -102,6 +114,9 @@ class CollisionMixin:
         # 控制循环上挂的是不是这个闸门（没挂上 = 下目标时不检查）；只读模式没有控制循环
         loop = getattr(self, "loop", None)
         out["gate_attached"] = None if loop is None else (getattr(loop, "collision_guard", None) is g)
+        obs = getattr(self, "obstacles", None)
+        if obs is not None:
+            out["external_state"] = obs.gate_status()
         return out
 
     def collision_post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -113,21 +128,24 @@ class CollisionMixin:
         if path == "/api/collision/config":
             try:
                 margin = body.get("margin_mm")
-                switch = any(body.get(k) is not None for k in ("backend", "planner", "detour"))
+                switch = any(body.get(k) is not None for k in ("backend", "planner", "detour", "external"))
                 g.configure(
                     enabled=None if body.get("enabled") is None else bool(body.get("enabled")),
                     margin_m=None if margin in (None, "") else float(margin) / 1000.0,
                     detour=None if body.get("detour") is None else bool(body.get("detour")),
                     backend=None if body.get("backend") in (None, "") else str(body.get("backend")),
                     planner=None if body.get("planner") in (None, "") else str(body.get("planner")),
+                    external=None if body.get("external") in (None, "") else str(body.get("external")),
                 )
+                self._hook_external(g)
             except (TypeError, ValueError) as exc:
                 return {"ok": False, "error": str(exc), "collision": self.collision_status()}
             st = self.collision_status()
             if switch:
                 msg = (f"避障：碰撞检测用{'coal' if g.model.backend == 'coal' else '内置'}，"
                        f"绕行规划用{'OMPL' if g.planner == 'ompl' else '内置 RRT'}，"
-                       f"{'直线会碰时自动绕行' if g.detour else '只拦不绕'}")
+                       f"{'直线会碰时自动绕行' if g.detour else '只拦不绕'}，"
+                       f"外部避障：{g.config()['external_label']}")
             else:
                 msg = (f"碰撞检查已开，余量 {g.margin_m * 1000:.0f} mm" if g.enabled
                        else "碰撞检查已关：手臂目标不再检查自碰撞")

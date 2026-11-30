@@ -97,10 +97,28 @@ function renderTcpTable(tcp) {
 window.tcpEdit = null;
 
  // { name, arm, base: [mm×3], cur: [mm×3] }
+// ΔX/ΔY/ΔZ 框里还没点「平移」的量（毫米）
+function tcpEditInputs() {
+  return ["tcp-edit-dx", "tcp-edit-dy", "tcp-edit-dz"].map((id) => parseFloat($(id)?.value) || 0);
+}
+
+// 修改后的偏置：已平移的 + 框里正在填的（输入就能在三维里看到，不用先点「平移」）
+function tcpEditPending() {
+  const e = window.tcpEdit;
+  if (!e) return null;
+  const d = tcpEditInputs();
+  return e.cur.map((v, i) => Math.round((v + d[i]) * 1000) / 1000);
+}
+
 function tcpEditText() {
   const e = window.tcpEdit;
   if (!e) return "选一个 TCP 开始修正";
   const f = (v) => v.map((x) => Number(x).toFixed(1)).join(", ");
+  const typing = tcpEditInputs().some((v) => v !== 0);
+  if (typing) {
+    const p = tcpEditPending();
+    return `「${e.name}」· ${e.arm === "left" ? "左臂" : "右臂"} · 预览 [${f(p)}] mm（橙点，保存存的就是它），原偏置 [${f(e.base)}]，未保存`;
+  }
   const d = e.cur.map((v, i) => v - e.base[i]);
   const side = e.arm === "left" ? "左臂" : "右臂";
   const moved = d.some((v) => Math.abs(v) > 1e-9);
@@ -139,6 +157,18 @@ function updateTcpPreview() {
   const arms = window.tcpEditArms;
   const view = window.RobotView;
   if (!view || !view.setTcpPreview) return;
+  if (view.setTcpEditMarker) {
+    // 挂在腕上随手动：灰点原偏置、橙点修改后，橙点上画腕系 X/Y/Z 三轴。没变不重画（每次状态轮询都会来）
+    const p = e ? tcpEditPending() : null;
+    const key = e ? `${e.arm}|${e.base.join(",")}|${p.join(",")}` : "";
+    if (key !== window.tcpEditMarkerKey && view.ready) {
+      view.setTcpEditMarker(e ? e.arm : "right", e ? e.base.map((v) => v / 1000) : null,
+        e ? p.map((v) => v / 1000) : null);
+      window.tcpEditMarkerKey = key;
+    }
+    view.setTcpPreview(null);
+    return;
+  }
   if (!e || !arms) { view.setTcpPreview(null); return; }
   const pt = tcpOnWrist({ arm: e.arm, result: { tcp_m: e.cur.map((v) => v / 1000) } }, arms);
   view.setTcpPreview(pt);
@@ -163,13 +193,15 @@ function renderTcp(tcp, arms) {
   // 每只手各自生效的 TCP（点动 / 碰点 / 棋盘触摸按卡片选的手取）
   window.lastTcpActive = { left: tcp.active_left || "", right: tcp.active_right || "" };
   renderTcpTable(tcp);
+  // 应用的 TCP 记着末端模型（STL 选点）时，三维里挂上它（20-tool-model.js；没变不动）
+  if (typeof tmSyncView === "function") tmSyncView();
   const jogNow = $("tcp-jog-now");
   if (jogNow) {
     const arm = armPick("jog");
     const name = window.lastTcpActive[arm];
     jogNow.textContent = name
       ? `${ARM_SIDE[arm]}臂 TCP「${name}」· 躯干系点动`
-      : `${ARM_SIDE[arm]}臂还没调用 TCP（先在标定册 TCP 卡片调用）`;
+      : `${ARM_SIDE[arm]}臂没调用 TCP · 按法兰末端点动`;
   }
   const side = tcp.arm === "left" ? "左臂" : tcp.arm === "right" ? "右臂" : "";
   let text = tcp.active_name ? `会话已加载「${tcp.active_name}」。` : "";
@@ -366,18 +398,28 @@ $("btn-tcp-new").onclick = async () => {
 $("btn-tcp-edit-move").onclick = () => {
   const e = window.tcpEdit;
   if (!e) { flash("先在下拉框选一个 TCP", false); return; }
-  const d = ["tcp-edit-dx", "tcp-edit-dy", "tcp-edit-dz"].map((id) => parseFloat($(id).value) || 0);
+  const d = tcpEditInputs();
   if (d.every((v) => v === 0)) { flash("填平移距离（毫米）", false); return; }
   if (d.some((v) => Math.abs(v) > 200)) { flash("单次平移每轴不超过 200 mm", false); return; }
   e.cur = e.cur.map((v, i) => Math.round((v + d[i]) * 1000) / 1000);
+  // 平移完框清零：框里的量是「再挪多少」的预览，留着会被算两遍
+  ["tcp-edit-dx", "tcp-edit-dy", "tcp-edit-dz"].forEach((id) => { $(id).value = 0; });
   $("tcp-edit-now").textContent = tcpEditText();
   updateTcpPreview();
 };
+
+["tcp-edit-dx", "tcp-edit-dy", "tcp-edit-dz"].forEach((id) => {
+  $(id).addEventListener("input", () => {
+    $("tcp-edit-now").textContent = tcpEditText();
+    updateTcpPreview();
+  });
+});
 
 $("btn-tcp-edit-reset").onclick = () => {
   const e = window.tcpEdit;
   if (!e) return;
   e.cur = e.base.slice();
+  ["tcp-edit-dx", "tcp-edit-dy", "tcp-edit-dz"].forEach((id) => { $(id).value = 0; });
   $("tcp-edit-now").textContent = tcpEditText();
   updateTcpPreview();
 };
@@ -385,7 +427,9 @@ $("btn-tcp-edit-reset").onclick = () => {
 async function tcpEditSave(mode) {
   const e = window.tcpEdit;
   if (!e) { flash("先在下拉框选一个 TCP", false); return; }
-  const body = { src: e.name, tcp_mm: e.cur, mode };
+  // 存的是预览里看到的（已平移的 + 框里还没点「平移」的）
+  const tcpMm = tcpEditPending();
+  const body = { src: e.name, tcp_mm: tcpMm, mode };
   if (mode === "saveas") {
     body.name = $("tcp-edit-newname").value.trim();
     if (!body.name) { flash("另存要填新名字", false); return; }
@@ -393,13 +437,14 @@ async function tcpEditSave(mode) {
     const exists = (window.lastTcpSaved || []).some((s) => s.name === body.name);
     if (exists && !confirm(`TCP「${body.name}」已存在，覆盖？`)) return;
     body.force = exists;
-  } else if (!confirm(`覆盖「${e.name}」的偏置为 [${e.cur.map((v) => v.toFixed(1)).join(", ")}] mm？`)) {
+  } else if (!confirm(`覆盖「${e.name}」的偏置为 [${tcpMm.map((v) => v.toFixed(1)).join(", ")}] mm？`)) {
     return;
   }
   try {
     const d = await post("/api/tcp/edit-save", body);
     renderTcp(d);
     if (mode === "saveas") $("tcp-edit-newname").value = "";
+    ["tcp-edit-dx", "tcp-edit-dy", "tcp-edit-dz"].forEach((id) => { $(id).value = 0; });
     selectTcpEdit(d.saved_name || e.name);
     flash(d.message || "已保存", true);
   } catch (err) { flash(String(err), false); }
@@ -424,7 +469,6 @@ $("btn-tcp-save").onclick = async () => {
 async function tcpJogStep(mode, axis, sign) {
   if (tcpJogBusy) return;
   const arm = armPick("jog");
-  if (!(window.lastTcpActive || {})[arm]) { flash(`先为${ARM_SIDE[arm]}臂调用一套 TCP`, false); return; }
   const busy = armBusyReason(arm);
   if (busy) { flash(busy, false); return; }
   const stepMm = Number($("tcp-jog-step-mm")?.value);
@@ -458,8 +502,134 @@ async function tcpJogStep(mode, axis, sign) {
   }
 }
 
-document.querySelectorAll(".tcp-jog-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    tcpJogStep(btn.dataset.jog, btn.dataset.axis, btn.dataset.sign);
+// 控制方式：步进（点一下走一步）/ 按住移动（像底盘：按住期间每 TCP_HOLD_BEAT_MS 发心跳，松手停）。
+// 按住移动按手分开：按钮（所选那只手）和键盘（左右手各一组键）都走这里，两只手可以同时按。
+const TCP_HOLD_BEAT_MS = 100;
+const TCP_HOLD_SPEED_KEY = "rdp.tcpHoldSpeed";
+const tcpHolds = { left: { timer: null, body: null, src: null }, right: { timer: null, body: null, src: null } };
+
+function tcpJogMode() {
+  return document.querySelector('input[name="tcp-jog-mode"]:checked')?.value || "step";
+}
+
+function tcpJogModeUi() {
+  const hold = tcpJogMode() === "hold";
+  try { localStorage.setItem("tcpJogMode", hold ? "hold" : "step"); } catch (e) { /* 无痕模式 */ }
+}
+
+// 按住速度在「配置 → TCP 移动」，记在本浏览器
+try {
+  const sp = JSON.parse(localStorage.getItem(TCP_HOLD_SPEED_KEY) || "{}");
+  if (sp.mms > 0 && $("tcp-hold-mms")) $("tcp-hold-mms").value = String(sp.mms);
+  if (sp.degs > 0 && $("tcp-hold-degs")) $("tcp-hold-degs").value = String(sp.degs);
+} catch (e) { /* 存储不可用就用默认 */ }
+["tcp-hold-mms", "tcp-hold-degs"].forEach((id) => {
+  if (!$(id)) return;
+  $(id).addEventListener("change", () => {
+    try {
+      localStorage.setItem(TCP_HOLD_SPEED_KEY, JSON.stringify({
+        mms: Number($("tcp-hold-mms")?.value) || 0, degs: Number($("tcp-hold-degs")?.value) || 0,
+      }));
+    } catch (e) { /* 忽略 */ }
   });
 });
+
+// 心跳：等上一次回复回来再排下一次（不叠请求，免得和页面别的轮询一起排队、把心跳拖断）
+async function tcpHoldBeat(arm, start) {
+  const h = tcpHolds[arm];
+  const body = h.body;
+  if (!body) return;
+  const t0 = performance.now();
+  try {
+    const d = await post("/api/tcp/hold", { ...body, start: !!start });
+    const hs = d && d.hold;
+    // 穿过奇异时提示一下（会按关节插值走一小段，手臂动作比平时大）
+    if (hs && hs.crossed > (h.crossed || 0) && h.body === body) {
+      h.crossed = hs.crossed;
+      if (hs.note) flash(`${ARM_SIDE[arm]}手${hs.note}`, true);
+    }
+  } catch (e) {
+    if (h.body === body) {
+      tcpHoldEnd(arm, "后端已停");
+      flash(`${ARM_SIDE[arm]}手按住移动已停：${String(e.message || e)}`, false);
+    }
+    return;
+  }
+  if (h.body !== body) return;  // 期间已松手 / 换了方向
+  h.timer = setTimeout(() => tcpHoldBeat(arm, false), Math.max(0, TCP_HOLD_BEAT_MS - (performance.now() - t0)));
+}
+
+// 开始按住移动；src = 按钮元素或键名（松开时只认它）。不能动就提示、返回 false
+function tcpHoldBegin(arm, mode, axis, sign, src) {
+  const ctrl = window.lastCtrl;
+  if (!ctrl || !ctrl.allow_real_motion) { flash("没开真机运动，手臂不能动", false); return false; }
+  const busy = armBusyReason(arm);
+  if (busy) { flash(`${ARM_SIDE[arm]}手：${busy}`, false); return false; }
+  const body = { mode, axis, sign: Number(sign), arm };
+  if (mode === "translate") body.speed_mms = Number($("tcp-hold-mms")?.value) || 20;
+  else body.speed_degs = Number($("tcp-hold-degs")?.value) || 5;
+  tcpHoldEnd(arm, null);
+  const h = tcpHolds[arm];
+  h.body = body;
+  h.src = src;
+  h.crossed = 0;
+  if (src instanceof Element) src.classList.add("holding");
+  tcpHoldBeat(arm, true);
+  return true;
+}
+
+function tcpHoldEnd(arm, why) {
+  // why：停的原因（发 hold-stop 给后端）；null = 只清本地状态、不发（重新按下时用，免得 stop 比新的 start 晚到）
+  const h = tcpHolds[arm];
+  const body = h.body;
+  if (h.timer) { clearTimeout(h.timer); h.timer = null; }
+  if (h.src instanceof Element) h.src.classList.remove("holding");
+  h.src = null;
+  h.body = null;
+  // 不是正常松手（失焦、指针被取消……）就提示一下，免得以为是后端停的
+  if (body && why && !["松手", "松键", "后端已停", "切换方式", "急停"].includes(why)) {
+    flash(`${ARM_SIDE[arm]}手按住移动已停：${why}`, false);
+  }
+  if (body && why !== null) {
+    fetch("/api/tcp/hold-stop", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ arm: body.arm, reason: why }), keepalive: true,
+    }).catch(() => {});
+  }
+}
+
+function tcpHoldEndAll(why) { tcpHoldEnd("left", why); tcpHoldEnd("right", why); }
+
+document.querySelectorAll('input[name="tcp-jog-mode"]').forEach((r) => r.addEventListener("change", () => {
+  for (const arm of ["left", "right"]) if (tcpHolds[arm].src instanceof Element) tcpHoldEnd(arm, "切换方式");
+  tcpJogModeUi();
+}));
+try {
+  const saved = localStorage.getItem("tcpJogMode");
+  const r = document.querySelector(`input[name="tcp-jog-mode"][value="${saved === "hold" ? "hold" : "step"}"]`);
+  if (r) r.checked = true;
+} catch (e) { /* 无痕模式 */ }
+tcpJogModeUi();
+
+document.querySelectorAll(".tcp-jog-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (tcpJogMode() === "hold") return;
+    tcpJogStep(btn.dataset.jog, btn.dataset.axis, btn.dataset.sign);
+  });
+  btn.addEventListener("pointerdown", (ev) => {
+    if (tcpJogMode() !== "hold" || btn.disabled) return;
+    ev.preventDefault();
+    try { btn.setPointerCapture(ev.pointerId); } catch (e) { /* 不支持就算了 */ }
+    tcpHoldBegin(armPick("jog"), btn.dataset.jog, btn.dataset.axis, btn.dataset.sign, btn);
+  });
+  const up = (why) => () => {
+    for (const arm of ["left", "right"]) if (tcpHolds[arm].src === btn) tcpHoldEnd(arm, why);
+  };
+  btn.addEventListener("pointerup", up("松手"));
+  btn.addEventListener("pointercancel", up("指针被浏览器取消"));
+  btn.addEventListener("lostpointercapture", up("按钮失去指针（被禁用或页面刷新）"));
+});
+// 页面切走 / 失焦：立刻停
+window.addEventListener("blur", () => tcpHoldEndAll("窗口失焦"));
+document.addEventListener("visibilitychange", () => { if (document.hidden) tcpHoldEndAll("页面隐藏"); });
+if ($("btn-hold")) $("btn-hold").addEventListener("click", () => tcpHoldEndAll("急停"));

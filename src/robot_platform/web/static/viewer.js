@@ -577,6 +577,72 @@ const View = {
     }
     return true;
   },
+  // ---------------------------------------------------------------- 外部障碍（/api/obstacles）
+  // 体素中心在躯干系，挂在躯干上；一格一个实例方块。bits：1 雷达、2 相机、3 两者都看到。
+  // bounds：工作空间盒子（躯干系 {x:[lo,hi], y, z}），画成虚线框
+  setObstacles(centers, bits, voxel, bounds) {
+    const torso = this.links.get("torso_link");
+    if (!this.ready || !torso) return false;
+    const n = Math.floor((centers || []).length / 3);
+    const vs = Math.max(0.005, +voxel || 0.02);
+    if (!this.obstacleMesh || this.obstacleMesh.userData.cap < n || this.obstacleMesh.userData.vs !== vs) {
+      this.clearObstacles({ keepBox: true });
+      const cap = Math.max(1024, Math.ceil(n * 1.5));
+      const geo = new THREE.BoxGeometry(vs * 0.92, vs * 0.92, vs * 0.92);
+      const mat = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.55, depthWrite: false });
+      this.obstacleMesh = new THREE.InstancedMesh(geo, mat, cap);
+      this.obstacleMesh.userData = { slot: "obstacles", cap, vs };
+      this.obstacleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.obstacleMesh.frustumCulled = false;
+      torso.add(this.obstacleMesh);
+    }
+    const mesh = this.obstacleMesh;
+    const m = new THREE.Matrix4();
+    const COL = { 1: new THREE.Color(0x84cc16), 2: new THREE.Color(0x38bdf8), 3: new THREE.Color(0xf97316) };
+    for (let i = 0; i < n; i++) {
+      m.makeTranslation(centers[3 * i], centers[3 * i + 1], centers[3 * i + 2]);
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, COL[bits[i]] || COL[1]);
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    this._setObstacleBox(bounds);
+    this.render();
+    return true;
+  },
+  _setObstacleBox(b) {
+    const torso = this.links.get("torso_link");
+    const sig = b ? JSON.stringify(b) : "";
+    if (this.obstacleBox && this.obstacleBox.userData.sig === sig) return;
+    if (this.obstacleBox) {
+      this.obstacleBox.parent?.remove(this.obstacleBox);
+      this.obstacleBox.geometry.dispose();
+      this.obstacleBox.material.dispose();
+      this.obstacleBox = null;
+    }
+    if (!b || !torso) return;
+    const x = b.x, y = b.y, z = b.z;
+    const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(x[1] - x[0], y[1] - y[0], z[1] - z[0]));
+    const box = new THREE.LineSegments(geo, new THREE.LineDashedMaterial({ color: 0x64748b, dashSize: 0.03, gapSize: 0.02 }));
+    box.computeLineDistances();
+    box.position.set((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, (z[0] + z[1]) / 2);
+    box.userData = { slot: "obstacles-box", sig };
+    torso.add(box);
+    this.obstacleBox = box;
+  },
+  clearObstacles({ keepBox = false } = {}) {
+    if (this.obstacleMesh) {
+      this.obstacleMesh.parent?.remove(this.obstacleMesh);
+      this.obstacleMesh.geometry.dispose();
+      this.obstacleMesh.material.dispose();
+      this.obstacleMesh.dispose();
+      this.obstacleMesh = null;
+    }
+    if (!keepBox) this._setObstacleBox(null);
+    this.render();
+    return true;
+  },
   optimizeClouds() {
     if (!this.ready) return { ok: false, error: "三维还没准备好" };
     const targets = [...this.cloudLayers];
@@ -788,6 +854,183 @@ const View = {
   render() {
     if (this.renderer && this.scene3 && this.camera) this.renderer.render(this.scene3, this.camera);
   },
+  // ---------------------------------------------------------------- 末端模型（STL）与在模型上选点
+  // 模型挂在 *_wrist_yaw_link 上：腕系里 = R(rpy)·(unit·p) + xyz，R = Rz(yaw)·Ry(pitch)·Rx(roll)（同 URDF origin）。
+  _tools: {},
+  _toolGeoms: new Map(),
+  /** spec = {url, key, scale, mount: {xyz_mm, rpy_deg}, opacity} 或 null（拿掉）。返回 Promise<bool>。 */
+  async setToolModel(arm, spec) {
+    const wrist = this.links.get(`${arm}_wrist_yaw_link`);
+    if (!this.ready || !wrist) return false;
+    const old = this._tools[arm];
+    if (!spec) {
+      if (old) { wrist.remove(old.holder); delete this._tools[arm]; this.render(); }
+      return true;
+    }
+    if (!this._toolGeoms.has(spec.key)) {
+      this._toolGeoms.set(spec.key, new STLLoader().loadAsync(spec.url).then((g) => {
+        g.computeVertexNormals();
+        g.computeBoundingSphere();
+        return g;
+      }).catch(() => null));
+    }
+    const geo = await this._toolGeoms.get(spec.key);
+    if (!geo) { this._toolGeoms.delete(spec.key); return false; }
+    let t = this._tools[arm];
+    if (!t || t.key !== spec.key) {
+      if (t) wrist.remove(t.holder);
+      const holder = new THREE.Group();
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+        color: 0xd9b26f, roughness: 0.55, metalness: 0.1, transparent: true, opacity: 1, side: THREE.DoubleSide,
+      }));
+      mesh.userData.toolArm = arm;
+      holder.add(mesh);
+      wrist.add(holder);
+      t = this._tools[arm] = { holder, mesh, key: spec.key };
+    }
+    const m = spec.mount || {};
+    const xyz = (m.xyz_mm || [0, 0, 0]).map((v) => Number(v) / 1000);
+    const rpy = (m.rpy_deg || [0, 0, 0]).map((v) => Number(v) * Math.PI / 180);
+    t.holder.position.set(xyz[0], xyz[1], xyz[2]);
+    t.holder.rotation.set(rpy[0], rpy[1], rpy[2], "ZYX");
+    t.mesh.scale.setScalar(Number(spec.scale) || 1);
+    t.mesh.material.opacity = spec.opacity ?? 1;
+    t.mesh.material.depthWrite = (spec.opacity ?? 1) >= 1;
+    this._setToolBoxes(t, spec.boxes || []);
+    this.robot.updateMatrixWorld(true);
+    this.render();
+    return true;
+  },
+  /** 末端模型补的方块（模型系 mm：center_mm、axes 三行、size_mm）：青色半透明 + 边线，挂在安装框里。 */
+  _setToolBoxes(t, boxes) {
+    if (t.boxGroup) {
+      t.holder.remove(t.boxGroup);
+      t.boxGroup.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+      t.boxGroup = null;
+    }
+    if (!boxes.length) return;
+    const g = t.boxGroup = new THREE.Group();
+    for (const b of boxes) {
+      const s = b.size_mm.map((v) => Number(v) / 1000);
+      const geo = new THREE.BoxGeometry(s[0], s[1], s[2]);
+      const solid = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color: 0x22d3ee, transparent: true, opacity: 0.28, depthWrite: false,
+      }));
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x22d3ee }));
+      const holder = new THREE.Group();
+      const [e1, e2, w] = b.axes.map((r) => new THREE.Vector3(r[0], r[1], r[2]));
+      holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(e1, e2, w));
+      holder.position.set(...b.center_mm.map((v) => Number(v) / 1000));
+      holder.add(solid, edges);
+      g.add(holder);
+    }
+    t.holder.add(g);
+  },
+  hasToolModel(arm) {
+    return !!this._tools[arm];
+  },
+  /** 选点模式：左键不再旋转画布（滚轮缩放、右键平移照常）；左键单击点到末端模型上时回调
+   * onPick({arm, wrist_m}) —— wrist_m 是该手 *_wrist_yaw_link 系里的点（米）。onPick 为 null 退出。 */
+  setPickMode(onPick) {
+    const cv = this.canvas;
+    if (!cv || !this.controls) return false;
+    if (this._pickOff) { this._pickOff(); this._pickOff = null; }
+    this.controls.enableRotate = !onPick;
+    cv.style.cursor = onPick ? "crosshair" : "";
+    if (!onPick) return true;
+    let down = null;
+    const ray = new THREE.Raycaster();
+    const onDown = (e) => { if (e.button === 0) down = [e.clientX, e.clientY]; };
+    const onUp = (e) => {
+      if (e.button !== 0 || !down) return;
+      const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]);
+      down = null;
+      if (moved > 5) return; // 拖动不算点
+      const r = cv.getBoundingClientRect();
+      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ndc, this.camera);
+      const meshes = Object.values(this._tools).filter((t) => t.holder.visible).map((t) => t.mesh);
+      const hit = ray.intersectObjects(meshes, false)[0];
+      if (!hit) { onPick(null); return; }
+      const arm = hit.object.userData.toolArm;
+      const wrist = this.links.get(`${arm}_wrist_yaw_link`);
+      const p = wrist.worldToLocal(hit.point.clone());
+      onPick({ arm, wrist_m: [p.x, p.y, p.z] });
+    };
+    cv.addEventListener("pointerdown", onDown);
+    cv.addEventListener("pointerup", onUp);
+    this._pickOff = () => {
+      cv.removeEventListener("pointerdown", onDown);
+      cv.removeEventListener("pointerup", onUp);
+    };
+    return true;
+  },
+  /** TCP 修正预览（腕系，米，挂在腕上随手动）：base 灰点 = 原偏置，cur 橙点 = 修改后（含还没点「平移」的输入），
+   * 两点连线；橙点上画腕系三轴（X 红、Y 绿、Z 蓝，带字），看清 ΔX/ΔY/ΔZ 各往哪边。始终画在最前面，不被末端模型挡住。
+   * base 为 null 时清掉。 */
+  setTcpEditMarker(arm, base, cur) {
+    if (this._tcpEditGroup) {
+      this._tcpEditGroup.parent?.remove(this._tcpEditGroup);
+      this._tcpEditGroup.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) { o.material.map?.dispose(); o.material.dispose(); }
+      });
+      this._tcpEditGroup = null;
+    }
+    const wrist = this.links.get(`${arm}_wrist_yaw_link`);
+    if (!this.ready || !wrist || !base) { this.render(); return false; }
+    const g = this._tcpEditGroup = new THREE.Group();
+    const top = (o) => { o.renderOrder = 1000; if (o.material) { o.material.depthTest = false; o.material.transparent = true; } return o; };
+    const ball = (p, r, color) => {
+      const m = top(new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), new THREE.MeshBasicMaterial({ color })));
+      m.position.set(p[0], p[1], p[2]);
+      g.add(m);
+    };
+    ball(base, 0.004, 0x9ca3af);
+    const c = cur || base;
+    ball(c, 0.006, 0xff8c1a);
+    if (cur) {
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...base), new THREE.Vector3(...c)]);
+      g.add(top(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xff8c1a }))));
+    }
+    const L = 0.045;
+    [["X", [1, 0, 0], 0xef4444, "#ef4444"], ["Y", [0, 1, 0], 0x22c55e, "#22c55e"], ["Z", [0, 0, 1], 0x3b82f6, "#3b82f6"]]
+      .forEach(([name, d, color, css]) => {
+        const arrow = new THREE.ArrowHelper(new THREE.Vector3(...d), new THREE.Vector3(...c), L, color, 0.012, 0.007);
+        arrow.traverse((o) => top(o));
+        g.add(arrow);
+        const label = this._sensorLabel(`+${name}`, css);
+        label.position.set(c[0] + d[0] * (L + 0.012), c[1] + d[1] * (L + 0.012), c[2] + d[2] * (L + 0.012));
+        label.scale.multiplyScalar(0.7);
+        g.add(label);
+      });
+    wrist.add(g);
+    this.render();
+    return true;
+  },
+  /** 选点标记（都在腕系，米）：picks 青色小球，result 红色大球（null 不画）。 */
+  setPickMarkers(arm, picks, result) {
+    const wrist = this.links.get(`${arm}_wrist_yaw_link`);
+    if (this._pickGroup) {
+      this._pickGroup.parent?.remove(this._pickGroup);
+      this._pickGroup.traverse((o) => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+      this._pickGroup = null;
+    }
+    if (!this.ready || !wrist) { this.render(); return false; }
+    const g = this._pickGroup = new THREE.Group();
+    const ball = (p, r, color) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12),
+        new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
+      m.position.set(p[0], p[1], p[2]);
+      m.renderOrder = 10;
+      g.add(m);
+    };
+    for (const p of picks || []) ball(p, 0.0035, 0x22d3ee);
+    if (result) ball(result, 0.006, 0xff3b30);
+    wrist.add(g);
+    this.render();
+    return true;
+  },
   // ---------------------------------------------------------------- 碰撞体（/api/collision/geometry）
   // 各连杆系下的胶囊体 / 球（[ax,ay,az,bx,by,bz,r]）、多边形柱、凸包（coal 后端），挂在对应连杆上随关节动；
   // 半透明，highlight 的连杆标红。
@@ -971,9 +1214,9 @@ const View = {
   },
   _lidarMarker(color) {
     const g = new THREE.Group();
-    // MID-360：半球形，直径约 65 mm。圆底面在连杆原点，球顶朝连杆 +z（雷达自身轴向；
-    // G1 / G1D 头里是倒装的，mid360_link 的 z 在躯干系里朝下，所以球顶朝下）
-    const r = 0.0325;
+    // MID-360：半球形（实物直径约 65 mm，画成一半大小，免得挡住头部和点云）。圆底面在连杆原点，
+    // 球顶朝连杆 +z（雷达自身轴向；G1 / G1D 头里是倒装的，mid360_link 的 z 在躯干系里朝下，所以球顶朝下）
+    const r = 0.01625;
     // three 的球面 phi 0..π/2 是绕 y 轴的上半球（顶朝 +y），转到顶朝 +z
     const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
       new THREE.MeshBasicMaterial({ ...this._sensorMat(color, 0.35), side: THREE.DoubleSide }));
@@ -993,7 +1236,7 @@ const View = {
     g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(base), new THREE.LineBasicMaterial(this._sensorMat(color))));
     // 轴向（球顶方向）多画一截
     g.add(new THREE.LineSegments(
-      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, r + 0.02)]),
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, r + 0.01)]),
       new THREE.LineBasicMaterial(this._sensorMat(color))));
     return g;
   },

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict
 
 import numpy as np
 
 from robot_platform.calib import tcp as tcp_calib
+from robot_platform.calib import tool_model
 from robot_platform.control.arm_loop import PermissionErrorMotion
 from robot_platform.core.layout import get_arm
 from robot_platform.tasks.spatial_points import axis_angle_R, solve_tcp_pose_ik
@@ -14,6 +16,52 @@ from robot_platform.tasks.work_pose import delete_all_for_tcp as delete_work_pos
 
 
 class TcpMixin:
+    def tool_models_post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        """末端模型（STL）：list / upload / update / delete。出错照常抛，由 tcp_post 统一回错。"""
+        msg = ""
+        if path == "/api/tcp/tool-models/upload":
+            d = tool_model.save(str(body.get("name") or ""), str(body.get("arm") or ""),
+                                str(body.get("unit") or "mm"), str(body.get("data_b64") or ""),
+                                mount=body.get("mount"), note=str(body.get("note") or ""),
+                                filename=str(body.get("filename") or ""), force=bool(body.get("force")))
+            msg = f"已导入「{d['name']}」：{d['triangles']} 个三角面，{d['bytes'] / 1e6:.2f} MB"
+        elif path == "/api/tcp/tool-models/update":
+            d = tool_model.update(str(body.get("name") or ""), unit=body.get("unit"), mount=body.get("mount"),
+                                  arm=body.get("arm"), note=body.get("note"))
+            msg = f"已保存「{d['name']}」的安装位置"
+        elif path == "/api/tcp/tool-models/add-box":
+            name = str(body.get("name") or "")
+            tcp_name = str(body.get("tcp_name") or "")
+            tpath = tcp_calib._result_path(tcp_name)
+            if not tpath.is_file():
+                raise ValueError(f"没有 TCP「{tcp_name}」")
+            full = json.loads(tpath.read_text(encoding="utf-8"))
+            r = tool_model.add_box_to_tcp(name, full, str(body.get("box_name") or "吸盘"))
+            b = r["box"]
+            msg = (f"已给「{name}」补方块「{b['name']}」到 TCP「{tcp_name}」的深度："
+                   f"{b['size_mm'][0]:.0f} × {b['size_mm'][1]:.0f} mm，伸出 {b['size_mm'][2] - tool_model.BOX_OVERLAP_MM:.0f} mm"
+                   "（存在末端模型里，跟着 STL 走；碰撞检查和外部障碍去本体都算它）")
+        elif path == "/api/tcp/tool-models/edit-box":
+            name = str(body.get("name") or "")
+            r = tool_model.edit_box(name, int(body.get("index") or 0), body.get("length_mm"), body.get("width_mm"),
+                                    body.get("extend_mm"))
+            b = r["box"]
+            msg = (f"已改「{name}」的方块「{b['name']}」：{b['size_mm'][0]:.1f} × {b['size_mm'][1]:.1f} mm，"
+                   f"伸出 {b['size_mm'][2] - tool_model.BOX_OVERLAP_MM:.1f} mm")
+        elif path == "/api/tcp/tool-models/clear-boxes":
+            name = str(body.get("name") or "")
+            r = tool_model.clear_boxes(name)
+            msg = f"已清掉「{name}」的 {r['removed']} 块补的方块"
+        elif path == "/api/tcp/tool-models/delete":
+            name = str(body.get("name") or "")
+            tool_model.delete(name)
+            users = [t["name"] for t in tcp_calib.list_saved() if t.get("tool_model") == name]
+            msg = f"已删除末端模型「{name}」" + (f"（{len(users)} 个 TCP 还记着它，三维里不再显示模型，TCP 点照常可用）"
+                                                 if users else "")
+        elif path != "/api/tcp/tool-models/list":
+            return {"ok": False, "error": "没有这个末端模型接口"}
+        return {"ok": True, "list": tool_model.list_models(), "message": msg}
+
     def tcp_post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         try:
             if path == "/api/tcp/record":
@@ -56,6 +104,17 @@ class TcpMixin:
                 layout = get_arm(arm)
                 status = self.tcp.new_flange(str(body.get("name") or ""), layout.name, layout.tip_link,
                                              str(body.get("note") or ""), force=bool(body.get("force")))
+            elif path == "/api/tcp/new-point":
+                arm = self.body_arm(body)
+                layout = get_arm(arm)
+                tool = str(body.get("tool_model") or "")
+                if tool:
+                    tool_model.load(tool)  # 名字不对就报错
+                status = self.tcp.new_point(str(body.get("name") or ""), layout.name, layout.tip_link,
+                                            body.get("tcp_mm"), tool_model=tool, pick=body.get("pick"),
+                                            note=str(body.get("note") or ""), force=bool(body.get("force")))
+            elif path.startswith("/api/tcp/tool-models"):
+                return self.tool_models_post(path, body)
             elif path == "/api/tcp/edit-save":
                 status = self.tcp.save_edit(
                     str(body.get("src") or ""), body.get("tcp_mm"), str(body.get("mode") or ""),
@@ -65,6 +124,10 @@ class TcpMixin:
                 )
             elif path == "/api/tcp/jog":
                 return self.tcp_jog(body)
+            elif path == "/api/tcp/hold":
+                return self.tcp_hold(body)
+            elif path == "/api/tcp/hold-stop":
+                return self.tcp_hold_stop(body)
             else:
                 return {"ok": False, "error": "没有这个 TCP 接口"}
             return status
@@ -95,7 +158,7 @@ class TcpMixin:
             raise PermissionErrorMotion("先接管再点动 TCP")
         if st["arms"][arm].get("float"):
             raise PermissionErrorMotion(f"{side}臂在拖拽，先退出拖拽再点动 TCP")
-        tcp_name, tcp = self._tcp_for_arm(arm)
+        tcp_name, tcp = self._tcp_or_flange(arm)
         model = self.kin.arms[arm].model
         mode = str(body.get("mode") or "").strip().lower()
         axis = str(body.get("axis") or "").strip().lower()
@@ -205,6 +268,13 @@ class TcpMixin:
         if not self.tcp.arm or tcp is None:
             raise ValueError("先在 TCP 卡片里调用一个结果")
         return self.tcp.arm, self.tcp.active_name or self.tcp.tip_link, np.asarray(tcp, dtype=float)
+
+    def _tcp_or_flange(self, arm: str) -> tuple:
+        """点动 / 按住移动用：有生效 TCP 用它，没有就用法兰末端（名字空、偏置 0）。"""
+        try:
+            return self._tcp_for_arm(arm)
+        except ValueError:
+            return "", np.zeros(3)
 
     def _tcp_for_arm(self, arm: str) -> tuple:
         """该臂当前生效的 TCP（只读文件，不动 TCP 标定会话），返回 (tcp_name, tcp_m)。"""

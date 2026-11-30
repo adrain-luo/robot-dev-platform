@@ -17,6 +17,8 @@ from robot_platform.hw.backends.base import Backend, LiftDriver, LiftReader, Sta
 from robot_platform.hw.lift_control import LiftController
 from robot_platform.perception.detect_localize import DetectLocalize
 from robot_platform.perception.lidar_api import LidarAPI
+from robot_platform.perception.obstacle_api import ObstacleAPI
+from robot_platform.perception.perception_worker import PerceptionWorker, worker_args
 from robot_platform.tasks import ik_worker
 from robot_platform.tasks.board_touch import BoardTouch
 from robot_platform.tasks.spatial_points import SpatialPoints
@@ -31,10 +33,11 @@ from robot_platform.web.api.runtime import RuntimeMixin
 from robot_platform.web.api.single_pose import SinglePoseMixin
 from robot_platform.web.api.suction import SuctionMixin
 from robot_platform.web.api.collision import CollisionMixin
+from robot_platform.web.api.motion import MotionMixin
 
 
 class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMixin, RuntimeMixin,
-          SinglePoseMixin, SuctionMixin, CollisionMixin):
+          SinglePoseMixin, SuctionMixin, CollisionMixin, MotionMixin):
     def __init__(self, settings, kin: RobotKinematics, allow_real_motion: bool, backend: Backend):
         self.settings = settings
         self.profile = settings.profile
@@ -65,8 +68,11 @@ class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMi
             self.points.restore_active()
         except (OSError, json.JSONDecodeError, ValueError):
             traceback.print_exc()
+        # 相机和外部障碍都在感知子进程里（按需起、空闲自己退）；必须在 handeye / obstacles 之前建好
+        self.perception = PerceptionWorker(lambda: worker_args(self))
         self.handeye = HandEyeAPI(self)
         self.lidar = LidarAPI(self)
+        self.obstacles = ObstacleAPI(self)
         # 多初值 IK 在子进程里算（不占主进程 GIL，控制循环不卡），启动时先把子进程起好
         ik_worker.warm()
 
@@ -96,6 +102,7 @@ class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMi
                     )
                     self.payload.restore(self.loop)
                     self.attach_collision_guard(self.loop)
+                    self.attach_tcp_speed(self.loop)
             return self._reader
 
     def require_motion(self) -> None:

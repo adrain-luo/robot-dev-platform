@@ -33,6 +33,28 @@ STATIC_FILES = {
 APP_JS_DIR = STATIC_DIR / "js"
 
 
+_BUILD = {"key": None, "id": ""}
+
+
+def static_build() -> str:
+    """前端版本号：页面、脚本、样式文件内容的短哈希。
+
+    脚本是每次请求现拼的，同步完代码不重启也会变；已经打开的旧页面拿它和自己加载时的比，不一样就提示刷新。
+    按文件修改时间缓存，文件没动就不重算。"""
+    files = sorted(APP_JS_DIR.glob("*.js")) + [STATIC_DIR / "index.html"] + [STATIC_DIR / n for n, _ in STATIC_FILES.values()]
+    key = tuple((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files if f.is_file())
+    if key != _BUILD["key"]:
+        import hashlib
+
+        h = hashlib.sha1()
+        for f in files:
+            if f.is_file():
+                h.update(f.name.encode("utf-8"))
+                h.update(f.read_bytes())
+        _BUILD.update(key=key, id=h.hexdigest()[:12])
+    return _BUILD["id"]
+
+
 def app_js_bundle() -> bytes:
     """前端主脚本：static/js/ 下各文件按文件名顺序拼成一个脚本（共用一个作用域，函数互相可见）。"""
     parts = sorted(APP_JS_DIR.glob("*.js"))
@@ -44,7 +66,11 @@ def app_js_bundle() -> bytes:
 def handle_get(app, handler, parsed: ParseResult) -> None:
     path = parsed.path
     if path in ("/", "/index.html"):
-        send_bytes(handler, 200, page_html().encode("utf-8"), "text/html; charset=utf-8")
+        html = page_html().replace("<head>", f'<head><meta name="rdp-build" content="{static_build()}">', 1)
+        send_bytes(handler, 200, html.encode("utf-8"), "text/html; charset=utf-8")
+        return
+    if path == "/api/version":
+        send_json(handler, 200, {"ok": True, "build": static_build()})
         return
     if path in ("/rail-preview", "/rail-preview.html"):
         send_file(handler, STATIC_DIR / "rail_preview.html", "text/html; charset=utf-8")
@@ -73,6 +99,27 @@ def handle_get(app, handler, parsed: ParseResult) -> None:
             return
         send_file(handler, mesh, "application/octet-stream")
         return
+    if path == "/api/tcp/tool-model.stl":
+        from robot_platform.calib import tool_model
+
+        try:
+            stl = tool_model.stl_path((parse_qs(parsed.query).get("name") or [""])[0])
+        except ValueError:
+            stl = None
+        if stl is None or not stl.is_file():
+            handler.send_error(404)
+            return
+        send_file(handler, stl, "model/stl")
+        return
+    if path.startswith("/workflow-reports/") and path.endswith(".html"):
+        from robot_platform.tasks import workflow_report
+
+        page = workflow_report.html_path(path[len("/workflow-reports/"):-len(".html")])
+        if page is None:
+            handler.send_error(404)
+            return
+        send_file(handler, page, "text/html; charset=utf-8")
+        return
     if path == "/api/robot":
         send_json(handler, 200, app.robot_caps())
         return
@@ -92,6 +139,17 @@ def handle_get(app, handler, parsed: ParseResult) -> None:
     if path == "/api/scene":
         send_json(handler, 200, app.both_scenes())
         return
+    if path == "/api/lift/height":
+        # 只读立柱高度（工作流「② 之后立柱动没动」用）：整个 /api/scene 要算两臂场景，一次 1 s 以上
+        if app.profile.lift is None:
+            send_json(handler, 200, {"ok": True, "available": False})
+            return
+        hs = app.hispeed()
+        st = hs.latest()
+        send_json(handler, 200, {"ok": True, "available": st is not None,
+                                 "height_mm": None if st is None else float(st.height_m) * 1000.0,
+                                 "age_s": None if st is None else float(hs.age_s())})
+        return
     if path == "/api/handeye/preview.jpg":
         jpeg, err = app.handeye.preview_jpeg()
         if not jpeg:
@@ -99,7 +157,7 @@ def handle_get(app, handler, parsed: ParseResult) -> None:
             return
         send_bytes(handler, 200, jpeg, "image/jpeg")
         return
-    for sub in (app.handeye, app.payload, app.lidar):
+    for sub in (app.handeye, app.payload, app.lidar, app.obstacles):
         got = sub.handle_get(path, parsed.query)
         if got is not None:
             send_json(handler, 200, got)
@@ -130,6 +188,8 @@ def _handeye_payload(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
     if posted is None:
         posted = app.lidar.handle_post(path, body)
     if posted is None:
+        posted = app.obstacles.handle_post(path, body)
+    if posted is None:
         return None
     if isinstance(posted, dict):
         posted.setdefault("runtime", app.runtime.snapshot())
@@ -140,6 +200,9 @@ def _tcp(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
     if not path.startswith("/api/tcp/"):
         return None
     out = app.tcp_post(path, body)
+    if path in ("/api/tcp/hold", "/api/tcp/hold-stop"):
+        # 按住移动的心跳每秒十来次：只回状态，不带运行配置快照（那个要读一堆文件，拖慢心跳）
+        return 200, out
     if isinstance(out, dict):
         out.setdefault("runtime", app.runtime.snapshot())
         out.setdefault("work_pose", app.work_pose.status(app.tcp.active_name or ""))
@@ -224,6 +287,22 @@ def _lift(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
     return 200, app.lift_post(path, body)
 
 
+def _workflow(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
+    """工作流单次报告：跑完后前端把记录交上来，存 JSON + 出带图表的 HTML。"""
+    if not path.startswith("/api/workflow/"):
+        return None
+    from robot_platform.tasks import workflow_report
+
+    try:
+        if path == "/api/workflow/report/save":
+            return 200, workflow_report.save(body.get("report") or {})
+        if path == "/api/workflow/report/list":
+            return 200, {"ok": True, "reports": workflow_report.list_reports(int(body.get("limit") or 20))}
+    except (ValueError, OSError, TypeError) as exc:
+        return 200, {"ok": False, "error": f"报告：{exc}"}
+    return 200, {"ok": False, "error": "没有这个工作流接口"}
+
+
 def _chassis(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
     if not path.startswith("/api/chassis/"):
         return None
@@ -260,6 +339,7 @@ def _hold(app, loop, body: Dict[str, Any]) -> None:
     app.motion_stop.set()  # 空间点碰点、工作姿态调用、单姿态到位
     stoppers = (
         lambda: app.chassis_stop("急停"),  # 底盘最先停（它不受手臂接管影响）
+        app.tcp_hold_stop_all,           # TCP 按住移动
         app.board.request_stop,          # 棋盘触摸
         app.payload.stop_tasks,          # 负载测量、到位对比
         app.handeye.stop_capture,        # 手眼采集
@@ -292,13 +372,16 @@ def _target(app, loop, body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     arm = app.body_arm(body)
     if not app._work_pose_motion:
         app.unlock_work_pose("arm_control", arm)
-    plan = loop.set_target(body["q"], arm=arm, detour=True)
+    # 默认只查不绕（关节滑条：绕行会让好几个关节一起动，不是想要的单关节动作）；body.detour=true 才绕
+    plan = loop.set_target(body["q"], arm=arm, detour=bool(body.get("detour", False)))
     return {"detour": plan} if plan else None
 
 
 def _arm_stop(app, loop, body: Dict[str, Any]) -> None:
     """只停一只手（取消它没走完的目标）；占用它的任务不受影响，要停任务用急停。"""
-    loop.hold_arm(app.body_arm(body))
+    arm = app.body_arm(body)
+    app.tcp_hold_stop_all(arm)
+    loop.hold_arm(arm)
 
 
 def _waist(app, loop, body: Dict[str, Any]) -> None:
@@ -311,8 +394,9 @@ def _waist(app, loop, body: Dict[str, Any]) -> None:
 
 
 ARM_COMMANDS: Dict[str, Callable[[Any, Any, Dict[str, Any]], Optional[Dict[str, Any]]]] = {
-    "/api/engage": lambda app, loop, body: loop.engage(),
-    "/api/release": lambda app, loop, body: loop.release(),
+    # 接管 / 释放：吸附物补偿一律撤掉（手上还有没有东西说不准，按原来那套负载来）
+    "/api/engage": lambda app, loop, body: (app.payload.weigh_restore(), loop.engage()),
+    "/api/release": lambda app, loop, body: (loop.release(), app.payload.weigh_restore()),
     "/api/hold": _hold,
     "/api/teach": _teach,
     "/api/gravity": lambda app, loop, body: loop.set_gravity_ff(bool(body.get("enabled", True))),
@@ -340,8 +424,34 @@ def _arm(app, path: str, body: Dict[str, Any]) -> Reply:
     }
 
 
+def _mock_load(app, body: Dict[str, Any]) -> Reply:
+    """仿真专用：这只手末端挂上 mass_kg（质心在 TCP 点），按当前姿态算出各关节的重力矩挂到 mock 电机上。"""
+    sim = getattr(app.backend, "simulate_load", None)
+    if sim is None:
+        return NOT_FOUND
+    import numpy as np
+
+    loop = app.require_loop()
+    arm = str(body.get("arm") or "right")
+    m = float(body.get("mass_kg") or 0.0)
+    if m <= 0:
+        sim({})
+        return 200, {"ok": True, "mass_kg": 0.0}
+    com = body.get("com_tip_m")
+    if com is None:
+        com = app.payload._weigh_tcp(arm)[1]
+    c = np.asarray(com, float).reshape(3)
+    q = loop.arm_sample(arm)["q_meas"]
+    tau = loop.gravity_model(arm).tau_payload(q, [m, m * c[0], m * c[1], m * c[2]], loop.gravity.g_vec())
+    idx = loop.layout(arm).motor_indices
+    sim({int(i): float(t) for i, t in zip(idx, tau)})
+    return 200, {"ok": True, "mass_kg": m, "tau": [float(t) for t in tau]}
+
+
 def _mock(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
-    """仿真专用：模拟另一个程序往指令话题发令（测试占用检测）。真机后端没有这个接口。"""
+    """仿真专用：模拟另一个程序往指令话题发令（测试占用检测）；末端挂负载（测吸后称重）。真机后端没有这些接口。"""
+    if path == "/api/mock/load":
+        return _mock_load(app, body)
     if path != "/api/mock/foreign":
         return None
     sim = getattr(app.backend, "simulate_foreign", None)
@@ -353,7 +463,7 @@ def _mock(app, path: str, body: Dict[str, Any]) -> Optional[Reply]:
 
 
 POST_GROUPS: List[Callable[[Any, str, Dict[str, Any]], Optional[Reply]]] = [
-    _mock, _runtime, _locked, _handeye_payload, _tcp, _work_pose, _board, _detect, _points, _single_pose, _suction, _collision, _lift, _chassis,
+    _mock, _runtime, _locked, _handeye_payload, _tcp, _work_pose, _board, _detect, _points, _single_pose, _suction, _collision, _lift, _chassis, _workflow,
 ]
 
 

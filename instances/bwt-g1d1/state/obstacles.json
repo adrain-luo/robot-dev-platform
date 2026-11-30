@@ -1,0 +1,30 @@
+{
+  "sources": {
+    "lidar": true,
+    "camera": true
+  },
+  "voxel_mm": 10.0,
+  "self_margin_mm": 30.0,
+  "ground_clear_mm": 0.0,
+  "min_points": 2,
+  "small_cluster_voxels": 5,
+  "lidar_window_s": 1.0,
+  "lidar_min_range_mm": 250.0,
+  "camera_period_s": 1.0,
+  "camera_hold_s": 3.0,
+  "bounds_m": {
+    "x": [
+      -0.5,
+      0.8
+    ],
+    "y": [
+      -0.6,
+      0.6
+    ],
+    "z": [
+      -0.5,
+      0.5
+    ]
+  },
+  "locked": true
+}

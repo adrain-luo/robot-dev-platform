@@ -374,7 +374,7 @@ def test_ompl_planner_on_toy_problem():
 
 
 def test_api_target_detours(mock_server):
-    """/api/target 直线会碰：返回绕行摘要，手臂按中间点走（状态里 detour_left > 0），停手清掉剩余中间点。"""
+    """/api/target 直线会碰：默认拦下；detour=true 时返回绕行摘要，手臂按中间点走（状态里 detour_left > 0），停手清掉剩余中间点。"""
     c = mock_server
     c.post("/api/collision/config", {"enabled": True, "margin_mm": 5, "detour": True})
     st = c.get("/api/scene")
@@ -403,7 +403,10 @@ def test_api_target_detours(mock_server):
             q1 = q
             break
     assert q1 is not None
+    # 默认（关节滑条）只查不绕：拦下
     code, d = c.post("/api/target", {"q": q1.tolist(), "arm": "right"})
+    assert "碰撞检查" in str(d.get("error")), (code, d)
+    code, d = c.post("/api/target", {"q": q1.tolist(), "arm": "right", "detour": True})
     assert code == 200 and d.get("detour") and d["detour"]["ok"], (code, d)
     r = d["ctrl"]["arms"]["right"]
     assert r["moving"] and r["detour_left"] >= 2
@@ -433,3 +436,162 @@ def test_coal_geometry_draws_hulls():
         assert np.all(np.einsum("ij,ij->i", n, V[F[:, 0]] - c) > 0)  # 面朝外
         assert not any(isinstance(it, list) and it[0] == it[3] for it in items)  # 球不画了
     assert any(isinstance(it, dict) and "prism" in it for it in geo["links"]["torso_link"])
+
+
+def test_repeated_small_moves_cannot_creep_into_margin(g1d):
+    """被拦后从新起点一次次小步走（像按住移动松手再按）：不能每次放宽 2 mm 一点点蹭进余量。"""
+    prof, model, guard = g1d
+    home, q1, others, lim = _detour_case(prof, model, guard)
+    V = guard._variants("right", others)
+    idx = guard._arm_pairs["right"]
+
+    def dmin(q):
+        return float(min(model.evaluate(guard._q({}, {**o, "right": q}), 0.03, idx).min() for o in V))
+
+    d_home = dmin(home["right"])
+    cur = home["right"].copy()
+    step = (q1 - home["right"]) / 400.0
+    blocked = 0
+    for _ in range(400):
+        try:
+            guard.check_move("right", cur, cur + step, others)
+            cur = cur + step
+        except CollisionBlocked:
+            blocked += 1
+    assert blocked > 0
+    assert dmin(cur) >= min(guard.margin_m, d_home) - 1e-6, dmin(cur)
+    # 往回走（远离）照样放行
+    guard.check_move("right", cur, cur - step * 5, others)
+
+
+# ---------------------------------------------------------------- 外部障碍（感知体素）接进闸门
+def _ext_guard(backend="builtin"):
+    prof = load_profile("g1d")
+    model = try_load(prof.urdf, "torso_link", (), backend)
+    g = CollisionGuard(model, {n: lay.joint_names for n, lay in prof.arms.items()}, lambda: {}, load_config=False)
+    g.margin_m = 0.005
+    return prof, model, g
+
+
+def _left_free_pose():
+    q = np.zeros(7)
+    q[1] = 0.3  # 左肩横滚往外一点：零位上臂贴着躯干
+    return q
+
+
+def _wall_in_front_of_left_wrist(model, q, dx=0.12, half=0.15, vs=0.01):
+    T = model.tree.transforms({f"left_{n}": v for n, v in zip(
+        ["shoulder_pitch_joint", "shoulder_roll_joint", "shoulder_yaw_joint", "elbow_joint", "wrist_roll_joint",
+         "wrist_pitch_joint", "wrist_yaw_joint"], q)})
+    p = T["left_wrist_yaw_link"][:3, 3]
+    Y, Z = np.meshgrid(np.arange(-half, half, vs) + p[1], np.arange(-half, half, vs) + p[2])
+    return np.c_[np.full(Y.size, p[0] + dx), Y.ravel(), Z.ravel()], 0.5 * np.sqrt(3) * vs
+
+
+def test_link_obstacle_distance_matches_reference():
+    from robot_platform.collision.guard import NEAR_M
+    from robot_platform.perception.obstacles import link_obstacle_distance, robot_distance
+
+    _prof, model, g = _ext_guard()
+    q0 = _left_free_pose()
+    q = g._q({}, {"left": q0, "right": np.zeros(7)})
+    C, r = _wall_in_front_of_left_wrist(model, q0, dx=0.01)
+    lids = g._obs_ext["left"][2]
+    got = link_obstacle_distance(model, q, C, lids, r, NEAR_M)
+    ref = np.array([robot_distance(model, q, C, 2.0, [li]).min() - r for li in lids])
+    near = ref < NEAR_M
+    assert near.any() and (~near).any()
+    assert np.allclose(got[near], ref[near], atol=1e-9)  # 近的精确
+    assert np.all(got[~near] <= ref[~near] + 1e-9) and np.all(got[~near] >= NEAR_M - 1e-9)  # 远的是下界
+    assert np.all(np.isinf(link_obstacle_distance(model, q, np.zeros((0, 3)), lids, r, NEAR_M)))
+
+
+@pytest.mark.parametrize("backend", ["builtin", "coal"])
+def test_guard_external_blocks_wall_and_allows_away(backend):
+    from robot_platform.collision.model import backend_available
+
+    if not backend_available(backend):
+        pytest.skip(f"没装 {backend}")
+    _prof, model, g = _ext_guard(backend)
+    q0 = _left_free_pose()
+    C, r = _wall_in_front_of_left_wrist(model, q0)
+    fwd = q0.copy()
+    fwd[0] = -0.8  # 肩俯仰往前抬：手腕扫过前面那面墙
+    back = q0.copy()
+    back[0] = 0.4
+    others = {"right": [np.array([0, -0.3, 0, 0, 0, 0, 0.0])]}
+    assert g.check_move("left", q0, fwd, others)["checked"]  # 没开外部避障：不管墙
+    g.external = "lidar"
+    g.obstacles_fn = lambda mode: (C, r, "")
+    with pytest.raises(CollisionBlocked) as ei:
+        g.check_move("left", q0, fwd, others)
+    assert "外部障碍" in str(ei.value) and g.last_block["pair"][1] == "外部障碍"
+    out = g.check_move("left", q0, back, others)
+    assert out["checked"] and out["external_voxels"] > 0
+    # 这一步本来就要碰物体（碰点最后一段）：external=False 只查自碰撞，墙不拦；数据没跟上也不拦
+    out = g.check_move("left", q0, fwd, others, external=False)
+    assert out["checked"] and "external_voxels" not in out
+    # 右手离墙远：墙对它没影响
+    qr = np.zeros(7)
+    qr[1] = -0.3
+    qr2 = qr.copy()
+    qr2[3] += 0.1
+    assert g.check_move("right", qr, qr2, {"left": [q0]})["checked"]
+    # 数据没跟上：一律拦
+    g.obstacles_fn = lambda mode: (np.zeros((0, 3)), 0.0, "雷达没数据")
+    with pytest.raises(CollisionBlocked) as ei:
+        g.check_move("left", q0, back, others)
+    assert "没数据" in str(ei.value) and g.last_block.get("no_data")
+    assert g.check_move("left", q0, fwd, others, external=False)["checked"]
+    res = g.plan_move("left", q0, fwd, others, np.array([[-3.0, 3.0]] * 7), budget_s=1.0)
+    assert res["path"] is None and "没数据" in res["reason"]
+
+
+def test_guard_external_start_inside_margin_can_only_move_out():
+    """起点已经贴着障碍（比余量近）：往外退放行，再往里拦。"""
+    _prof, model, g = _ext_guard()
+    q0 = _left_free_pose()
+    q = g._q({}, {"left": q0, "right": np.zeros(7)})
+    from robot_platform.collision.guard import NEAR_M
+    from robot_platform.perception.obstacles import link_obstacle_distance
+
+    # 一颗障碍放在腕前面，离表面约 2 mm（余量 5 mm 以内）
+    C, r = _wall_in_front_of_left_wrist(model, q0, half=0.005)
+    d = link_obstacle_distance(model, q, C, g._obs_ext["left"][2], r, NEAR_M).min()
+    C = C - [d - 0.002, 0, 0]
+    g.external = "camera"
+    g.obstacles_fn = lambda mode: (C, r, "")
+    others = {"right": [np.array([0, -0.3, 0, 0, 0, 0, 0.0])]}
+    back = q0.copy()
+    back[0] = 0.2
+    assert g.check_move("left", q0, back, others)["checked"]
+    fwd = q0.copy()
+    fwd[0] = -0.1
+    with pytest.raises(CollisionBlocked):
+        g.check_move("left", q0, fwd, others)
+
+
+def test_guard_external_touch_exempts_only_what_the_end_presses():
+    """external="touch"（去摸一个点）：目标处末端压着的物体表面放过，路上其它障碍照常拦。"""
+    _prof, model, g = _ext_guard()
+    q_goal = _left_free_pose()
+    start = q_goal.copy()
+    start[0] = 0.4  # 从后面过来
+    others = {"right": [np.array([0, -0.3, 0, 0, 0, 0, 0.0])]}
+    # 目标处手腕正压在一小片「物体表面」里
+    C, r = _wall_in_front_of_left_wrist(model, q_goal, dx=0.0, half=0.03)
+    g.external = "camera"
+    g.obstacles_fn = lambda mode: (C, r, "")
+    with pytest.raises(CollisionBlocked):
+        g.check_move("left", start, q_goal, others)
+    res = g.plan_move("left", start, q_goal, others, np.array([[-3.0, 3.0]] * 7), budget_s=1.0)
+    assert res["path"] is None and "目标姿态本身" in res["reason"]
+    out = g.check_move("left", start, q_goal, others, external="touch")
+    assert out["checked"] and out["touch_exempt"] > 0
+    # 路上的墙不在目标末端旁边：touch 也照样拦
+    wall, r2 = _wall_in_front_of_left_wrist(model, q_goal)
+    fwd = q_goal.copy()
+    fwd[0] = -0.8
+    g.obstacles_fn = lambda mode: (wall, r2, "")
+    with pytest.raises(CollisionBlocked):
+        g.check_move("left", q_goal, fwd, others, external="touch")

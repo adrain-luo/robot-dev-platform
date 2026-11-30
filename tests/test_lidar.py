@@ -20,8 +20,11 @@ def test_profile_declares_lidar():
     assert list(g1d) == ["head"]
     assert g1d["head"].link == "mid360_link" and g1d["head"].params == g1["head"].params | {
         "mount_note": g1d["head"].params["mount_note"]}
-    assert np.allclose(link_transform(load_profile("g1d").urdf, "torso_link", "mid360_link"),
-                       link_transform(load_profile("g1").urdf, "torso_link", "mid360_link"))
+    # G1D 的雷达位置照搬 G1，只有 z 按实测降了 28.8 mm（见 g1_d.urdf 的 mid360_joint 注释）
+    T_g1d = link_transform(load_profile("g1d").urdf, "torso_link", "mid360_link")
+    T_g1 = link_transform(load_profile("g1").urdf, "torso_link", "mid360_link")
+    assert np.allclose(T_g1d[:3, :3], T_g1[:3, :3])
+    assert np.allclose(T_g1d[:3, 3], T_g1[:3, 3] - [0.0, 0.0, 0.0288])
 
 
 def test_mid360_mount_is_upside_down_on_torso():
