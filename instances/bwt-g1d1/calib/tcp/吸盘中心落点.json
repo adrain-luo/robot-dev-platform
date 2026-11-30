@@ -1,0 +1,80 @@
+{
+  "name": "吸盘中心落点",
+  "saved_at": "2026-11-20T19:24:46",
+  "arm": "right",
+  "tip_link": "right_wrist_yaw_link",
+  "base_link": "torso_link",
+  "note": "在末端模型「弯折下探吸盘」上选点（标称）",
+  "n": 0,
+  "samples": [],
+  "result": {
+    "tcp_m": [
+      0.21309999999999998,
+      0.045200000000000004,
+      -0.158
+    ],
+    "tcp_mm": [
+      213.1,
+      45.2,
+      -158.0
+    ],
+    "fixed_point_m": null,
+    "fixed_mm": null,
+    "residual_mm": null,
+    "wrist_spread_deg": null,
+    "warning": "",
+    "manual": true
+  },
+  "source": "stl",
+  "tool_model": "弯折下探吸盘",
+  "pick": {
+    "mode": "single",
+    "points_mm": [
+      [
+        213.1,
+        45.2,
+        -124
+      ]
+    ],
+    "mount": {
+      "xyz_mm": [
+        41,
+        0,
+        0
+      ],
+      "rpy_deg": [
+        -90,
+        0,
+        90
+      ],
+      "axis": "-Z",
+      "spin_deg": -90,
+      "tilt_deg": [
+        0,
+        0
+      ]
+    },
+    "unit": "m"
+  },
+  "edits": [
+    {
+      "at": "2026-11-20T19:24:46",
+      "from_mm": [
+        213.1,
+        45.2,
+        -124.0
+      ],
+      "to_mm": [
+        213.1,
+        45.2,
+        -158.0
+      ],
+      "delta_mm": [
+        0.0,
+        0.0,
+        -34.0
+      ]
+    }
+  ],
+  "edited_from": "吸盘中心"
+}
