@@ -282,11 +282,45 @@ async function gotoPose(i) {
     flash(`已填入该姿态角（${ctrl?.allow_real_motion ? armBusyReason(arm) : "只读模式"}，没有走过去）`, true);
     return;
   }
+  const name = window.currentSet.poses[i].name;
   try {
     const d = await post("/api/posesets/goto", { name: window.currentSet.name, index: i });
-    flash(d && d.detour ? `正在去 ${window.currentSet.poses[i].name}（直线会碰，绕行：${collisionPlanText(d.detour)}）`
-                        : `正在去 ${window.currentSet.poses[i].name}`, true);
+    flash(d && d.detour ? `正在去 ${name}（直线会碰，绕行：${collisionPlanText(d.detour)}）`
+                        : `正在去 ${name}`, true);
+    watchPoseArrival(arm, name, window.currentSet.poses[i].q);
   } catch (e) { flash(String(e), false); }
+}
+
+// 姿态集「到位」：后端下完目标就返回，这里轮询状态等指令走完（含绕行中间点），再报到了没有。
+// 又点了别的姿态 / 别处接管这只手时，旧的这次不再报。
+let poseArrivalToken = 0;
+async function watchPoseArrival(arm, name, q) {
+  const token = ++poseArrivalToken;
+  const side = arm === "left" ? "左" : "右";
+  const t0 = Date.now();
+  await new Promise((r) => setTimeout(r, 300));
+  while (token === poseArrivalToken) {
+    let ctrl = null;
+    try {
+      const d = await (await fetch("/api/status", { cache: "no-store" })).json();
+      ctrl = d && d.ctrl;
+      if (ctrl && typeof applyCtrl === "function") applyCtrl(ctrl);
+    } catch (e) { /* 取不到下一轮再试 */ }
+    if (token !== poseArrivalToken) return;
+    const a = ctrl && ctrl.arms ? ctrl.arms[arm] : null;
+    if (ctrl && !ctrl.engaged) { flash(`去 ${name} 中途释放了，没走到`, false); return; }
+    if (a && a.float) { flash(`去 ${name} 中途${side}臂进了拖拽，没走到`, false); return; }
+    if (a && !a.moving && !a.detour_left) {
+      const des = a.desired_rad || [];
+      const off = q.length === des.length ? Math.max(...q.map((v, k) => Math.abs(v - des[k]))) : 0;
+      // 目标被别的操作换掉了（点动、别的卡片）：不算到了这个姿态
+      if (off > 0.01) { flash(`${side}手的目标被换掉了，没按 ${name} 走完`, false); return; }
+      flash(`${side}手已到 ${name}`, true);
+      return;
+    }
+    if (Date.now() - t0 > 120000) { flash(`去 ${name} 两分钟还没走完，看一下手臂状态`, false); return; }
+    await new Promise((r) => setTimeout(r, 300));
+  }
 }
 
 async function deletePose(i) {
@@ -375,13 +409,6 @@ $("btn-poseset-mirror").onclick = async () => {
   }
 };
 
-window.addEventListener("keydown", (e) => {
-  if (e.code !== "Space" && e.key !== " ") return;
-  const t = e.target;
-  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
-  e.preventDefault();
-  recordPose();
-});
 
 $("btn-id-measure").onclick = async () => {
   if (!posesetName()) { flash("先选姿态集", false); return; }

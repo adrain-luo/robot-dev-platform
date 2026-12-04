@@ -180,9 +180,9 @@ def test_goal_moves_and_reports_clamping(rig, core):
         with pytest.raises(MotionRejected) as e:
             lr.move_to([0.0] * 3)
         assert e.value.reason is Reason.INVALID
-        with pytest.raises(MotionRejected) as e:
-            lr.goal(R, [tgt, tgt])
-        assert e.value.reason is Reason.UNSUPPORTED
+        with pytest.raises(MotionRejected) as e:  # 1.3：多点可以，但每段的 externals 要和点数一样多
+            lr.goal(R, [tgt, tgt], externals=[True])
+        assert e.value.reason is Reason.INVALID
         with pytest.raises(MotionRejected) as e:
             lr.goal(L, [tgt])  # 租约里没有左手
         assert e.value.reason is Reason.INVALID

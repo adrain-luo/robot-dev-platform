@@ -5,7 +5,7 @@
   "arm": "right",
   "tip_link": "right_wrist_yaw_link",
   "base_link": "torso_link",
-  "poseset": "左臂手眼标定_右",
+  "poseset": "G1-D右手_双目RGB_手眼标定",
   "board_size": "11x8",
   "square_size_mm": 15.0,
   "intrinsics_yaml": "calib/handeye/双目侧身20261112.yaml",

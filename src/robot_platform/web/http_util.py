@@ -18,7 +18,14 @@ def send_bytes(handler: BaseHTTPRequestHandler, code: int, data: bytes, content_
     handler.wfile.write(data)
 
 
+class RawJson(bytes):
+    """已经编好的 JSON 字节（例如感知子进程的匹配结果）：send_json 原样发出，不再解析、不再编码。"""
+
+
 def send_json(handler: BaseHTTPRequestHandler, code: int, payload: Dict[str, Any]) -> None:
+    if isinstance(payload, RawJson):
+        send_bytes(handler, code, bytes(payload), "application/json; charset=utf-8", cache="no-store")
+        return
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     send_bytes(handler, code, body, "application/json; charset=utf-8", cache="no-store")
 

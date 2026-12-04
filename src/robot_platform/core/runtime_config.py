@@ -65,7 +65,7 @@ class RuntimeConfig:
 
     def require_unlocked(self) -> None:
         if self.locked:
-            raise ConfigLockedError("配置已锁定，请到「控制 → 配置」解锁后再改")
+            raise ConfigLockedError("配置已锁定，请到左侧「配置」解锁后再改")
 
     def guard_path(self, path: str, body: Optional[Dict[str, Any]] = None) -> None:
         """其它板块改配置时调用；已锁定则抛错。双目 yaml 始终禁止单独改。"""
@@ -74,11 +74,11 @@ class RuntimeConfig:
         if not self.locked:
             return
         if path in _GUARD_PATHS:
-            raise ConfigLockedError("配置已锁定，请到「控制 → 配置」解锁后再改")
+            raise ConfigLockedError("配置已锁定，请到左侧「配置」解锁后再改")
         if path == "/api/handeye/config" and body and "active_result" in body:
-            raise ConfigLockedError("配置已锁定，请到「控制 → 配置」解锁后再改")
+            raise ConfigLockedError("配置已锁定，请到左侧「配置」解锁后再改")
         if path == "/api/handeye/config" and body and any(k in body for k in ("camera", "camera_source", "color_intrinsics")):
-            raise ConfigLockedError("配置已锁定，不能换相机或彩色内参；请到「控制 → 配置」解锁后再改")
+            raise ConfigLockedError("配置已锁定，不能换相机或彩色内参；请到左侧「配置」解锁后再改")
         if path == "/api/handeye/color-intrinsics/delete" and body:
             from robot_platform.calib.handeye.config import load_config
             if load_config().get("cloud_color_intrinsics") == str(body.get("name") or ""):
@@ -88,6 +88,11 @@ class RuntimeConfig:
             name = str(body.get("src") or "")
             if name and name in tcp_calib._read_active_map().values():
                 raise ConfigLockedError("配置已锁定，不能覆盖正在应用的 TCP；可以另存，或先解锁")
+        if path == "/api/tcp/new-point" and body and body.get("force"):
+            from robot_platform.calib import tcp as tcp_calib
+            name = str(body.get("name") or "")
+            if name and name in tcp_calib._read_active_map().values():
+                raise ConfigLockedError("配置已锁定，不能覆盖正在应用的 TCP；换个名字，或先解锁")
         if path == "/api/handeye/delete" and body:
             from robot_platform.calib.handeye.config import load_config
             if load_config().get("active_result") == str(body.get("name") or ""):
@@ -190,6 +195,8 @@ class RuntimeConfig:
                 "has_result": bool(tcp.get("result")),
             },
             "work_pose": self.app.work_pose.status(tcp.get("active_name") or ""),
+            # 每只手的末端限速 mm/s（None = 不限），不上锁
+            "tcp_speed_mms": self.app.tcp_speed_status() if hasattr(self.app, "tcp_speed_status") else {},
         }
 
     @staticmethod

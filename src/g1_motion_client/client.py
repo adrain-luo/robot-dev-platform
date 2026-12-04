@@ -96,11 +96,14 @@ class RemoteLease:
         self._cancelled.set()
 
     def goal(self, resource: Resource, path: Sequence[Sequence[float]], *,
-             timeout_ms: Optional[int] = None, allow_detour: bool = False) -> Ack:
+             timeout_ms: Optional[int] = None, allow_detour: bool = False, check: bool = True,
+             external=True, externals=None) -> Ack:
         seq = next(self._seq)
         try:
             req = GoalRequest(lease_id=self._lease.lease_id, epoch=self._lease.epoch, seq=seq, resource=resource,
-                              path=tuple(tuple(p) for p in path), timeout_ms=timeout_ms, allow_detour=allow_detour)
+                              path=tuple(tuple(p) for p in path), timeout_ms=timeout_ms, allow_detour=allow_detour,
+                              check=check, external=external,
+                              externals=None if externals is None else tuple(externals))
         except (TypeError, ValueError) as exc:
             raise rejection(_reject(seq, Reason.INVALID, str(exc))) from None
         return self._command("goal", "request", req, seq, timeout_s=GOAL_TIMEOUT_S)

@@ -32,7 +32,7 @@ import numpy as np
 
 from g1_contracts.motion import (
     Ack, GoalRequest, Lease, LeaseRequest, MotionState, Reason, Resource, SafetyState,
-    Stamp, StreamSetpoint, Verdict, rejection,
+    Stamp, StreamSetpoint, Verdict, rejection, external_mode
 )
 from robot_platform.control.arm_loop import ArmLoop, PermissionErrorMotion, side_label
 
@@ -226,8 +226,11 @@ class MotionCore:
                            max_speed_rad_s=max_speed_rad_s)
         return self.acquire(req)
 
-    def lease_arm(self, arm: str, owner: str) -> "CoreLease":
-        return self.lease([resource_for_arm(arm)], owner)
+    def lease_arm(self, arm: str, owner: str, *, check: bool = True, external=True) -> "CoreLease":
+        """单臂租约。check / external 是这个租约发目标时的默认值（同事以前的 loop.view(check=, external=)）。"""
+        lease = self.lease([resource_for_arm(arm)], owner)
+        lease.set_defaults(check=check, external=external)
+        return lease
 
     def acquire(self, req: LeaseRequest) -> "CoreLease":
         if req.heartbeat_ms is not None:
@@ -481,12 +484,20 @@ class MotionCore:
         return _reject(seq, Reason.BUSY, str(exc))
 
     def _set_target(self, rec: _LeaseRec, arm: str, seq: int, q: Sequence[float], *, detour: bool,
-                    deadline: Optional[Tuple[int, str]]) -> Ack:
-        arr = np.asarray(q, dtype=float)
+                    deadline: Optional[Tuple[int, str]], check: bool = True, external=True,
+                    via: Optional[Sequence[Sequence[float]]] = None, externals=None) -> Ack:
+        """via 不为 None：经过 via 里的点（不停）再到 q，走 ArmLoop.set_waypoints；闸门和 set_target 一样。"""
         lim = self._loop.limits(arm)
-        clamped = arr.shape == (lim.shape[0],) and bool(np.any(arr < lim[:, 0]) or np.any(arr > lim[:, 1]))
+        pts = [np.asarray(p, dtype=float) for p in (via or ())] + [np.asarray(q, dtype=float)]
+        clamped = any(p.shape == (lim.shape[0],) and bool(np.any(p < lim[:, 0]) or np.any(p > lim[:, 1]))
+                      for p in pts)
         try:
-            self._loop.set_target(arr, arm=arm, owner=rec.token, detour=detour)
+            if via:
+                self._loop.set_waypoints(pts, arm=arm, owner=rec.token, externals=externals, check=check,
+                                         detour=detour)
+            else:
+                self._loop.set_target(pts[0], arm=arm, owner=rec.token, detour=detour, check=check,
+                                      external=external)
         except (PermissionErrorMotion, ValueError) as exc:
             return self._refusal(rec, arm, seq, exc)
         with self._lock:
@@ -508,10 +519,14 @@ class MotionCore:
             arm, ack = self._arm_of(rec, req.resource, req.seq)
             if ack is not None:
                 return ack
-        if len(req.path) != 1:
-            return _reject(req.seq, Reason.UNSUPPORTED, "v1 的到位目标只收一个点（绕行由核心规划）")
         deadline = None if req.timeout_ms is None else (now + req.timeout_ms * 1_000_000, "goal")
-        return self._set_target(rec, arm, req.seq, req.path[0], detour=req.allow_detour, deadline=deadline)
+        if len(req.path) == 1:
+            return self._set_target(rec, arm, req.seq, req.path[0], detour=req.allow_detour, deadline=deadline,
+                                    check=req.check, external=req.segment_external(0))
+        # 1.3：多个点 = 依次经过、中间不停（同事的 set_waypoints）；每段按 externals 查外部障碍
+        return self._set_target(rec, arm, req.seq, req.path[-1], detour=req.allow_detour, deadline=deadline,
+                                check=req.check, via=req.path[:-1],
+                                externals=[req.segment_external(i) for i in range(len(req.path))])
 
     def submit_stream(self, sp: StreamSetpoint) -> Ack:
         now = self._clock()  # 有效期从核心收到时算
@@ -703,6 +718,12 @@ class CoreLease:
         self._core = core
         self._rec = rec
         self._seq = itertools.count(1)
+        self.check_default = True  # 这个租约发目标时的默认值（lease_arm 设）；check() 是查租约有没有失效
+        self.external = True
+
+    def set_defaults(self, *, check: bool = True, external=True) -> None:
+        self.check_default = bool(check)
+        self.external = external_mode(external)
 
     # ---- 协议
     @property
@@ -744,11 +765,14 @@ class CoreLease:
         self._rec.cancelled.set()
 
     def goal(self, resource: Resource, path: Sequence[Sequence[float]], *,
-             timeout_ms: Optional[int] = None, allow_detour: bool = False) -> Ack:
+             timeout_ms: Optional[int] = None, allow_detour: bool = False, check: bool = True,
+             external=True, externals=None) -> Ack:
         seq = next(self._seq)
         try:
             req = GoalRequest(lease_id=self.lease.lease_id, epoch=self.lease.epoch, seq=seq, resource=resource,
-                              path=tuple(tuple(p) for p in path), timeout_ms=timeout_ms, allow_detour=allow_detour)
+                              path=tuple(tuple(p) for p in path), timeout_ms=timeout_ms, allow_detour=allow_detour,
+                              check=check, external=external,
+                              externals=None if externals is None else tuple(externals))
         except (TypeError, ValueError) as exc:
             raise rejection(_reject(seq, Reason.INVALID, str(exc))) from None
         return self._raise_if_rejected(self._core.submit_goal(req))
@@ -794,8 +818,18 @@ class CoreLease:
         return ARM_RESOURCES[self._res(resource)]
 
     def move_to(self, q: Sequence[float], *, timeout_ms: Optional[int] = None, allow_detour: bool = False,
-                resource: Optional[Resource] = None) -> Ack:
-        return self.goal(self._res(resource), [q], timeout_ms=timeout_ms, allow_detour=allow_detour)
+                resource: Optional[Resource] = None, check: Optional[bool] = None, external=None) -> Ack:
+        return self.goal(self._res(resource), [q], timeout_ms=timeout_ms, allow_detour=allow_detour,
+                         check=self.check_default if check is None else check,
+                         external=self.external if external is None else external)
+
+    def move_through(self, qs: Sequence[Sequence[float]], *, externals=None, allow_detour: bool = False,
+                     timeout_ms: Optional[int] = None, resource: Optional[Resource] = None,
+                     check: Optional[bool] = None) -> Ack:
+        """依次经过 qs 里的点，中间不停（同事的 set_waypoints）。externals：每段查不查外部障碍，默认用租约的设置。"""
+        ext = list(externals) if externals is not None else [self.external] * len(qs)
+        return self.goal(self._res(resource), list(qs), timeout_ms=timeout_ms, allow_detour=allow_detour,
+                         check=self.check_default if check is None else check, externals=ext)
 
     def status(self, resource: Optional[Resource] = None) -> dict:
         return self._core.arm_view_status(self.arm_name(resource))

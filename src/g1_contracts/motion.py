@@ -30,7 +30,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ContextManager, Iterable, Optional, Protocol, Sequence, Tuple, Union
 
-CONTRACT_VERSION = "1.2"  # 1.1: wire format (g1_contracts.wire); 1.2: LeaseRequest.max_speed_rad_s
+CONTRACT_VERSION = "1.3"  # 1.1: wire format (g1_contracts.wire); 1.2: LeaseRequest.max_speed_rad_s;
+                          # 1.3: GoalRequest multi-point path, check, external / externals
 
 
 class Resource(str, Enum):
@@ -182,9 +183,12 @@ class GoalRequest:
     epoch: int
     seq: int                                  # v1 addition
     resource: Resource
-    path: Tuple[Tuple[float, ...], ...]       # v1: exactly one point
+    path: Tuple[Tuple[float, ...], ...]       # 1.3: one point = go there; several = pass through without stopping
     timeout_ms: Optional[int] = None          # hold if the goal is still being pursued after this
     allow_detour: bool = False                # v1 addition: plan around a collision if needed
+    check: bool = True                        # 1.3: False = no collision check at all (owner 2026-12-04: any lease holder may)
+    external: Union[bool, str] = True         # 1.3: True / False (self-collision only) / "touch" (spare what the tool presses on)
+    externals: Optional[Tuple[Union[bool, str], ...]] = None  # 1.3: per segment (segment i ends at path[i]); overrides external
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "resource", _resource(self.resource))
@@ -200,6 +204,24 @@ class GoalRequest:
         object.__setattr__(self, "path", pts)
         _positive_ms(self.timeout_ms, "GoalRequest.timeout_ms", optional=True)
         object.__setattr__(self, "allow_detour", bool(self.allow_detour))
+        if not isinstance(self.check, bool):
+            raise ValueError("GoalRequest.check must be a bool")
+        object.__setattr__(self, "external", external_mode(self.external, "GoalRequest.external"))
+        if self.externals is not None:
+            ext = tuple(external_mode(v, f"GoalRequest.externals[{i}]") for i, v in enumerate(self.externals))
+            if len(ext) != len(pts):
+                raise ValueError("GoalRequest.externals must have one entry per path point")
+            object.__setattr__(self, "externals", ext)
+
+    def segment_external(self, i: int) -> Union[bool, str]:
+        return self.externals[i] if self.externals is not None else self.external
+
+
+def external_mode(value, name: str = "external") -> Union[bool, str]:
+    """True（查外部障碍）/ False（只查自碰撞）/ "touch"（放过末端在目标处压着的那块）。"""
+    if value is True or value is False or value == "touch":
+        return value
+    raise ValueError(f"{name} must be true, false or \"touch\"")
 
 
 @dataclass(frozen=True)

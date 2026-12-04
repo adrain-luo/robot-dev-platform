@@ -5,13 +5,39 @@ from __future__ import annotations
 import json
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs
 
 from robot_platform.calib.payload import friction
 from robot_platform.calib.payload import identify as iden
 from robot_platform.calib.payload import poses as posesets
 from robot_platform.calib.payload import validate as vali
+from robot_platform.calib.payload import weigh as weighing
+
+
+class _CoreArmPort:
+    """经运控核心看一只手、换它的负载补偿（称重 / 吸附物补偿用）。不发运动目标，所以不占用这只手。
+    提供的是同事以前从 loop.view(arm, check=False) 里用到的那几样。"""
+
+    def __init__(self, core, arm: str) -> None:
+        self._core = core
+        self.arm = arm
+        self.loop = self  # weigh.py 用 view.loop.owner(arm) 查这只手有没有被占用
+
+    def owner(self, arm: str):
+        return self._core.arm_view_status(arm).get("owner")
+
+    def status(self) -> Dict[str, Any]:
+        return self._core.arm_view_status(self.arm)
+
+    def arm_sample(self, wait: bool = False) -> Dict[str, Any]:
+        return self._core.arm_sample(self.arm, wait=wait)
+
+    def payload_theta(self):
+        return self._core.payload_theta(self.arm)
+
+    def set_payload_theta(self, theta, name=None) -> None:
+        self._core.set_payload_theta(theta, name, arm=self.arm)
 
 
 class PayloadAPI:
@@ -25,6 +51,8 @@ class PayloadAPI:
             "kind": None, "rows": [], "summary": {}, "band": {},
         }
         self.still = dict(iden.DEFAULT_STILL)
+        self.weigh = weighing.WeighSession()
+        self._weigh_stop = threading.Event()
 
     def _core(self):
         """运控核心；只读模式（没开 --allow-real-motion）为 None。"""
@@ -66,6 +94,15 @@ class PayloadAPI:
             task = self._id_task
         if task is not None:
             task.request_stop()
+        self._weigh_stop.set()
+
+    def weigh_restore(self) -> List[str]:
+        """吸盘释放 / 接管 / 释放手臂时：撤掉吸附物补偿，恢复原来那套负载（物体已经不在手上了）。经运控核心换。"""
+        try:
+            core = self.app.motion()
+        except PermissionErrorMotion:
+            return []
+        return self.weigh.uncompensate_all(core)
 
     def identify_status(self) -> Dict[str, Any]:
         with self._id_lock:
@@ -158,7 +195,106 @@ class PayloadAPI:
             return self._identify_post(path, body)
         if path.startswith("/api/validate"):
             return self._validate_post(path, body)
+        if path.startswith("/api/weigh/"):
+            return self._weigh_post(path, body)
         return None
+
+    # ------------------------------------------------------------ 吸后称重
+    def _weigh_tcp(self, arm: str):
+        """物体质心按 TCP 点（吸盘吸住的位置）；没调 TCP 时按法兰中心，并在结果里说明。"""
+        try:
+            name, tcp = self.app._tcp_for_arm(arm)
+            return name, [float(v) for v in tcp]
+        except Exception:  # noqa: BLE001
+            return "", [0.0, 0.0, 0.0]
+
+    def weigh_status(self) -> Dict[str, Any]:
+        st = self.weigh.status()
+        try:
+            core = self.app.motion()
+        except PermissionErrorMotion:
+            core = None
+        if core is not None:
+            st["payload_name"] = {a: core.arm_view_status(a).get("payload_name") for a in core.arm_names}
+        return {"ok": True, "weigh": st}
+
+    def _weigh_post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        if path == "/api/weigh/status":
+            return self.weigh_status()
+        if path == "/api/weigh/params":
+            self.weigh.set_params(body.get("expected_kg"), body.get("empty_kg"))
+            return self.weigh_status()
+        core = self.app.motion()
+        arm = str(body.get("arm") or "right")
+        if arm not in core.arm_names:
+            raise ValueError("没有这只手")
+        if path == "/api/weigh/uncompensate":
+            done = self.weigh.uncompensate(core, arm)
+            out = self.weigh_status()
+            out["message"] = "已撤销吸附物补偿，恢复原来的负载" if done else "这只手没有吸附物补偿"
+            out["ctrl"] = self.app.ctrl_status()
+            return out
+        if path == "/api/weigh/clear-tare":
+            self.weigh.clear_tare(arm)
+            out = self.weigh_status()
+            out["message"] = "已清除去皮"
+            return out
+        view = _CoreArmPort(core, arm)  # 称重只读状态、换负载补偿，不发运动目标
+        grav = self.app.gravity_model(arm)
+        self._weigh_stop.clear()
+        if path == "/api/weigh/tare":
+            out = self.weigh.do_tare(view, grav, self._weigh_stop)
+            out.update(self.weigh_status())
+            return out
+        if path == "/api/weigh/measure":
+            self.weigh.set_params(body.get("expected_kg"), body.get("empty_kg"))
+            tcp_name, tcp = self._weigh_tcp(arm)
+            r = self.weigh.measure(view, grav, tcp, self._weigh_stop, still=body.get("still") is not False)
+            r["tcp_name"] = tcp_name
+            if not tcp_name:
+                r["note"] = "没调用 TCP：质心按法兰中心算，质量会偏"
+            if body.get("compensate") and r["verdict"] != "empty":
+                r.update(self._weigh_compensate(view, arm, r, tcp, body.get("target_m")))
+            elif body.get("compensate"):
+                r["compensated"] = False
+                r["compensate_note"] = "空吸，不补偿"
+            out = self.weigh_status()
+            out.update(r)
+            out["ctrl"] = self.app.ctrl_status()
+            return out
+        raise FileNotFoundError(path)
+
+    def _weigh_compensate(self, view, arm: str, r: Dict[str, Any], tcp, target_m) -> Dict[str, Any]:
+        """补进前馈 → 等手抬回、停稳 → 量 TCP 抬了多少（给了目标点就算补偿前后的到位误差）。"""
+        import numpy as np
+
+        model = self.app.kin.arms[arm].model
+        tcp_v = np.asarray(tcp, float)
+
+        def tcp_at(q):
+            t, R = model.fk(np.asarray(q, float))
+            return np.asarray(t, float).reshape(3) + R @ tcp_v
+
+        p_before = tcp_at(r["q"])
+        t0 = time.monotonic()
+        comp = self.weigh.compensate(view, float(r["mass_kg"]), tcp)
+        st = iden.wait_still(view, self._weigh_stop, {**weighing.WEIGH_STILL, "settle_timeout_s": 4.0})
+        q_after = view.arm_sample(wait=True)["q_meas"]
+        p_after = tcp_at(q_after)
+        out: Dict[str, Any] = {
+            "compensated": True,
+            "payload_name": comp["payload_name"],
+            "tcp_shift_mm": [float(v) for v in ((p_after - p_before) * 1000.0).tolist()],
+            "comp_settle_s": time.monotonic() - t0,
+            "comp_timed_out": bool(st.get("timed_out")),
+        }
+        if target_m is not None:
+            tgt = np.asarray(target_m, float).reshape(3)
+            out["before_miss_mm"] = float(np.linalg.norm(p_before - tgt) * 1000.0)
+            out["after_miss_mm"] = float(np.linalg.norm(p_after - tgt) * 1000.0)
+            out["after_err_vec_mm"] = [float(v) for v in ((p_after - tgt) * 1000.0).tolist()]
+        r["timing"]["comp_s"] = out["comp_settle_s"]
+        return out
 
     def _poseset_post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         urdf, base = self.app._urdf()
@@ -228,8 +364,9 @@ class PayloadAPI:
                         + ("测量完成 " + str(r.get("session")) if r.get("ok") else str(r.get("error")))
                     )
 
-            # 租约：占住姿态集那只手直到任务结束（没接管、在拖拽、被占用、急停锁定时这里就拒绝）
-            lease = motion.lease_arm(d["arm"], "负载测量")
+            # 租约：占住姿态集那只手直到任务结束（没接管、在拖拽、被占用、急停锁定时这里就拒绝）。
+            # 走的是录好的姿态集，不做碰撞检查（同事 11-30；负责人 12-04：持租约的都可以关）
+            lease = motion.lease_arm(d["arm"], "负载测量", check=False)
             try:
                 task = iden.MeasureTask(lease, d, urdf, base, self._log, done, still=self.still)
             except BaseException:

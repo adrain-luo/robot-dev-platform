@@ -242,8 +242,9 @@ def wait_cmd_caught(lease, stop: threading.Event, q_eps: float = 0.02, timeout_s
             raise RuntimeError("已停止")
         st = lease.status()
         cmd = np.asarray(st["cmd_rad"], float)
-        des = np.asarray(st["desired_rad"], float)
-        if float(np.max(np.abs(des - cmd))) < q_eps:
+        # 绕行时 desired 只是当前这段的终点：等最终目标、且中间点都走完
+        des = np.asarray(st.get("final_rad") or st["desired_rad"], float)
+        if not st.get("detour_left") and float(np.max(np.abs(des - cmd))) < q_eps:
             return
         if time.monotonic() - t0 > timeout_s:
             return
@@ -287,13 +288,23 @@ def wait_still(lease, stop: threading.Event, params: Optional[Dict] = None) -> D
         time.sleep(0.02)
 
 
-def wait_settle(lease, q, stop: threading.Event, still: Optional[Dict] = None) -> Dict:
-    """经租约下目标（被拒抛 MotionRejected），等限速层追上、再等关节停稳。stop 一般就是 lease.cancelled。"""
-    lease.move_to(q)
+def wait_settle(lease, q, stop: threading.Event, still: Optional[Dict] = None, detour: bool = False) -> Dict:
+    """经租约下目标（被拒抛 MotionRejected），等限速层追上、再等关节停稳。stop 一般就是 lease.cancelled。
+
+    detour=True（到位类单次目标）：直线会碰时按绕行折线走（核心规划）。碰撞检查的开关跟租约走
+    （lease_arm(..., check=, external=)）。经租约拿不到绕行规划摘要，结果里不带 detour。"""
+    tp = time.monotonic()
+    lease.move_to(q, allow_detour=detour)
     t0 = time.monotonic()
     wait_cmd_caught(lease, stop)
+    t1 = time.monotonic()
     r = wait_still(lease, stop, still)
-    r["settle_s"] = time.monotonic() - t0
+    t2 = time.monotonic()
+    r["settle_s"] = t2 - t0
+    # 分段耗时（工作流报告用）：碰撞检查 / 绕行规划、限速走完、等停稳
+    r["plan_s"] = t0 - tp
+    r["move_s"] = t1 - t0
+    r["still_s"] = t2 - t1
     return r
 
 

@@ -46,8 +46,21 @@ function fmtGrav(side) {
   return `${side.name || "（无名）"}${m ? " · " + m : ""}`;
 }
 
+function fmtTcpSpeed(rt, arm) {
+  const v = (rt.tcp_speed_mms || {})[arm];
+  return v ? `${Number(v).toFixed(0)} mm/s` : "不限";
+}
+
 function renderRuntimeConfig(rt) {
   if (!rt) return;
+  // 末端限速（不上锁）：没在改时跟着后端
+  for (const arm of ["left", "right"]) {
+    const el = $(`cfg-tcpv-${arm}`);
+    if (el && document.activeElement !== el && !el.dataset.dirty) {
+      const v = (rt.tcp_speed_mms || {})[arm];
+      el.value = v ? String(Math.round(v)) : "";
+    }
+  }
   window.lastRuntime = rt;
   const locked = !!rt.locked;
   window.configLocked = locked;
@@ -80,12 +93,12 @@ ${fmtLive("右", live.right)}`
   const nowL = $("cfg-now-left");
   if (nowL) {
     const show = wp.locked && wp.arm === "left" ? (wp.active_name || "无") : "无";
-    nowL.textContent = `重力：${fmtGrav(g.left)}\nTCP：${tcp.left?.name || "—"}\n工作姿态锁定：${show}`;
+    nowL.textContent = `重力：${fmtGrav(g.left)}\nTCP：${tcp.left?.name || "—"}\n工作姿态锁定：${show}\n末端限速：${fmtTcpSpeed(rt, "left")}`;
   }
   const nowR = $("cfg-now-right");
   if (nowR) {
     const show = wp.locked && wp.arm === "right" ? (wp.active_name || "无") : "无";
-    nowR.textContent = `重力：${fmtGrav(g.right)}\nTCP：${tcp.right?.name || "—"}\n工作姿态锁定：${show}`;
+    nowR.textContent = `重力：${fmtGrav(g.right)}\nTCP：${tcp.right?.name || "—"}\n工作姿态锁定：${show}\n末端限速：${fmtTcpSpeed(rt, "right")}`;
   }
   const bound = $("cfg-stereo-bound");
   if (bound) {
@@ -314,3 +327,19 @@ $("btn-cfg-unlock").onclick = async () => {
   try { await cfgPost("/api/runtime-config/lock", { locked: false }, "配置已解锁"); }
   catch (e) { flash(String(e), false); }
 };
+
+// 末端限速：每只手一个，不上锁
+for (const arm of ["left", "right"]) {
+  const inp = $(`cfg-tcpv-${arm}`);
+  const btn = $(`btn-cfg-tcpv-${arm}`);
+  if (inp) inp.addEventListener("input", () => { inp.dataset.dirty = "1"; });
+  if (btn) {
+    btn.onclick = async () => {
+      const raw = String(inp?.value ?? "").trim();
+      try {
+        await cfgPost("/api/runtime-config/tcp-speed", { arm, mms: raw === "" ? 0 : Number(raw) });
+        if (inp) delete inp.dataset.dirty;
+      } catch (e) { flash(String(e.message || e), false); }
+    };
+  }
+}

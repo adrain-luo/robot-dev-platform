@@ -2,10 +2,14 @@
 
 - 只查「这只手」相关的连杆对：它对身体、对另一只手、它自己隔得远的几节；
 - 另一只手按它的当前指令角和目标角各查一遍（它可能正在走）；
-- 起点就已经在余量以内的连杆对（模型偏保守、或本来就贴得近）不拦，只要路上不比起点更近 2 mm
-  （统一写成：每对的下限 = min(余量, 起点距离 − 2 mm)）；
+- 起点就已经在余量以内的连杆对（模型偏保守、或本来就贴得近）不拦「往外走」：路上可以比起点近 2 mm 以内，
+  但终点不许比起点更近（否则松手再按、一次次从新起点出发，每次放宽 2 mm，会一点点蹭进去）；
+  起点在余量以外的，下限就是余量；
 - 步长用保守推进：离最近障碍还剩 d，手臂上任一点的位移 ≤ 力臂 × Σ|Δq|，所以按 d 能安全走多远就跳多远，
-  不会穿过薄的东西，离得远时只查几次。
+  不会穿过薄的东西，离得远时只查几次；
+- 外部障碍（感知「外部障碍」的体素，按 external 选来源）：每个体素当一个球（半径 = 半个体对角线），
+  这只手的每节连杆 ↔ 外部障碍算一个「虚拟连杆对」，和自碰撞的连杆对走同一套检查 / 绕行（起点已贴近的
+  只许往外走、保守推进步长）。选了外部避障但数据没跟上时一律拦下，不当没有障碍。
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import json
 import math
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
@@ -28,6 +33,12 @@ DEEPER_TOL_M = 0.002
 MIN_STEP_M = 0.002  # 保守推进最小步（末端位移），免得贴着走时步子无限小
 NEAR_M = 0.03  # 闸门细算的范围：之外按包围球下界
 COARSE_M = 0.01  # 绕行搜索时下限加厚 / 最小步（见 _plan_core）
+# 外部避障用哪些来源的体素（感知「外部障碍」）
+EXTERNAL = {"none": "无外部避障", "lidar": "雷达", "camera": "相机", "both": "雷达 + 相机"}
+EXTERNAL_PAIR = "外部障碍"
+# external="touch"（碰点 / 去空间点）：目标姿态下末端（腕末端连杆 + 末端工具）本身占着的那块外部障碍不算——
+# 那就是要摸的物体表面；离末端表面不到这么远的体素都放过，其余障碍照常查、照常绕
+TOUCH_CLEAR_M = 0.015
 
 _PART = {
     "shoulder_pitch": "肩（俯仰）", "shoulder_roll": "肩（横滚）", "shoulder_yaw": "上臂",
@@ -78,6 +89,9 @@ class CollisionGuard:
         # 碰撞距离用哪个后端（见 model.BACKENDS）：装了 coal 默认用它（快约 10 倍），没装用内置
         self.backend = "coal" if backend_available("coal") else "builtin"
         self.planner = "builtin"  # 绕行用哪个规划器（见 planner.PLANNERS）
+        self.external = "none"  # 外部避障来源（EXTERNAL）
+        # obstacles_fn(来源) → (体素中心 (n,3)、球半径 m、错误)；错误非空 = 数据没跟上（由 App 挂上）
+        self.obstacles_fn: Optional[Callable[[str], tuple]] = None
         self.last_plan: Optional[dict] = None
         self.last_block: Optional[dict] = None
         self.last_check: Optional[dict] = None
@@ -105,13 +119,29 @@ class CollisionGuard:
             ka = np.array([links.index(model.pairs[i][0]) if model.pairs[i][0] in links else n for i in idx], dtype=int)
             kb = np.array([links.index(model.pairs[i][1]) if model.pairs[i][1] in links else n for i in idx], dtype=int)
             self._pair_k[arm] = (ka, kb)
+        # 外部障碍的虚拟连杆对：下标 = 连杆对数 + 在 _vlinks 里的位置
+        self._npairs = len(model.pairs)
+        self._vlinks: List[str] = []
+        for arm in self.arm_joints:
+            for l in model.arm_links.get(arm, []):
+                if l in model.prim_links and l not in self._vlinks:
+                    self._vlinks.append(l)
+        self._obs_ext = {}
+        for arm in self.arm_joints:
+            links = model.arm_links.get(arm, [])
+            use = [l for l in links if l in model.prim_links]
+            self._obs_ext[arm] = (np.array([self._npairs + self._vlinks.index(l) for l in use], dtype=int),
+                                  np.array([links.index(l) for l in use], dtype=int),
+                                  [model.prim_links.index(l) for l in use], len(links))
 
     def sync_tools(self) -> None:
         """当前生效的 TCP 变了（换了 / 清掉 / 新标定）就按新末端重建模型。"""
         if self._tools_fn is None:
             return
+        from robot_platform.collision.model import normalize_tools
+
         try:
-            tools = tuple((str(l), tuple(round(float(v), 5) for v in p)) for l, p in self._tools_fn())
+            tools = normalize_tools(self._tools_fn())
         except Exception:  # noqa: BLE001  读不到 TCP 就当没有末端
             tools = ()
         if tools == self.model.tools:
@@ -143,11 +173,14 @@ class CollisionGuard:
             "planners": [{"id": k, "label": v, "available": planner.planner_available(k)}
                          for k, v in planner.PLANNERS.items()],
             "backend_active": self.model.backend,
+            "externals": [{"id": k, "label": v} for k, v in EXTERNAL.items()],
         }
 
     def tools_text(self) -> List[dict]:
-        return [{"link": l, "side": "left" if l.startswith("left_") else "right", "tcp_mm": [v * 1000.0 for v in p]}
-                for l, p in self.model.tools]
+        return [{"link": t[0], "side": "left" if t[0].startswith("left_") else "right",
+                 "tcp_mm": [v * 1000.0 for v in t[1]],
+                 "model": Path(t[2][0]).stem if len(t) > 2 and t[2] else ""}
+                for t in self.model.tools]
 
     # ------------------------------------------------------------ 配置
     def _load_config(self) -> None:
@@ -162,12 +195,14 @@ class CollisionGuard:
                     self.backend = str(d["backend"])
                 if str(d.get("planner") or "") in ("builtin", "ompl"):
                     self.planner = str(d["planner"])
+                if str(d.get("external") or "") in EXTERNAL:
+                    self.external = str(d["external"])
         except (Exception, SystemExit):  # noqa: BLE001  没有实例（单测 / 工具里）就用默认值
             pass
 
     def configure(self, enabled: Optional[bool] = None, margin_m: Optional[float] = None,
                   detour: Optional[bool] = None, backend: Optional[str] = None,
-                  planner: Optional[str] = None) -> dict:
+                  planner: Optional[str] = None, external: Optional[str] = None) -> dict:
         from robot_platform.collision import planner as planner_mod
 
         if backend is not None:
@@ -175,6 +210,8 @@ class CollisionGuard:
                 raise ValueError(f"没有这个碰撞后端：{backend}")
             if not backend_available(backend):
                 raise ValueError(f"本机没装 {backend}，用不了这个后端")
+        if external is not None and external not in EXTERNAL:
+            raise ValueError(f"没有这个外部避障来源：{external}")
         if planner is not None:
             if planner not in planner_mod.PLANNERS:
                 raise ValueError(f"没有这个规划器：{planner}")
@@ -185,6 +222,8 @@ class CollisionGuard:
                 self.backend = backend
             if planner is not None:
                 self.planner = planner
+            if external is not None:
+                self.external = external
             if enabled is not None:
                 self.enabled = bool(enabled)
             if detour is not None:
@@ -198,7 +237,8 @@ class CollisionGuard:
             p = instances.path("collision_config")
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps({"enabled": self.enabled, "margin_m": self.margin_m, "detour": self.detour,
-                                     "backend": self.backend, "planner": self.planner}, indent=2) + "\n",
+                                     "backend": self.backend, "planner": self.planner,
+                                     "external": self.external}, indent=2) + "\n",
                          encoding="utf-8")
         except (OSError, SystemExit):
             pass
@@ -207,7 +247,8 @@ class CollisionGuard:
 
     def config(self) -> dict:
         return {"enabled": self.enabled, "margin_m": self.margin_m, "margin_mm": self.margin_m * 1000.0,
-                "detour": self.detour, "backend": self.backend, "planner": self.planner}
+                "detour": self.detour, "backend": self.backend, "planner": self.planner,
+                "external": self.external, "external_label": EXTERNAL[self.external]}
 
     # ------------------------------------------------------------ 工具
     def _lever_table(self, arm: str, samples: int = 200) -> np.ndarray:
@@ -244,8 +285,78 @@ class CollisionGuard:
         return q
 
     def _pair_text(self, k: int) -> str:
-        a, b = self.model.pairs[k]
-        return f"{link_label(a)} ↔ {link_label(b)}"
+        a, b = self._pair(k)
+        return f"{link_label(a)} ↔ {b if b == EXTERNAL_PAIR else link_label(b)}"
+
+    def _pair(self, k: int) -> List[str]:
+        if k >= self._npairs:
+            return [self._vlinks[k - self._npairs], EXTERNAL_PAIR]
+        return list(self.model.pairs[k])
+
+    # ------------------------------------------------------------ 外部障碍
+    def _idx(self, arm: str, obs: Optional[dict]) -> np.ndarray:
+        """这只手要查的连杆对下标（有外部障碍时接上虚拟对）。"""
+        base = self._arm_pairs[arm]
+        return base if obs is None else np.r_[base, self._obs_ext[arm][0]]
+
+    def _pk(self, arm: str, obs: Optional[dict]):
+        ka, kb = self._pair_k[arm]
+        if obs is None:
+            return ka, kb
+        _v, ks, _l, n = self._obs_ext[arm]
+        return np.r_[ka, ks], np.r_[kb, np.full(len(ks), n, dtype=int)]
+
+    def _eval(self, arm: str, q: Dict[str, float], obs: Optional[dict]) -> np.ndarray:
+        d = self.model.evaluate(q, NEAR_M, self._arm_pairs[arm])
+        if obs is None:
+            return d
+        from robot_platform.perception.obstacles import link_obstacle_distance
+
+        return np.r_[d, link_obstacle_distance(self.model, q, obs["C"], self._obs_ext[arm][2], obs["r"], NEAR_M)]
+
+    def _obstacles(self, arm: str) -> tuple:
+        """(给检查用的外部障碍 {"C", "r"} 或 None, 错误)。只留这只手够得着的体素（肩为心、力臂表最远处为半径）。"""
+        mode = self.external
+        if mode == "none" or self.obstacles_fn is None:
+            return None, ""
+        try:
+            C, r, err = self.obstacles_fn(mode)
+        except Exception as exc:  # noqa: BLE001
+            return None, f"{type(exc).__name__}: {exc}"
+        if err:
+            return None, str(err)
+        C = np.asarray(C, dtype=np.float32).reshape(-1, 3)
+        if len(C):
+            jo = self.model.tree.joints[self.arm_joints[arm][0]]
+            T = self.model.tree.transforms(self._body_q())
+            origin = (T[jo.parent] @ jo.T0)[:3, 3]
+            reach = float(self._lever[arm][0].max()) + NEAR_M + float(r) + float(self.margin_m)
+            C = C[np.linalg.norm(C - origin, axis=1) < reach]
+        return {"C": C, "r": float(r)}, ""
+
+    def _tool_link_ids(self, arm: str) -> List[int]:
+        """这只手末端那节连杆（挂 TCP / 末端模型的那节）在碰撞模型里的下标。"""
+        links = list(getattr(self.model, "arm_links", {}).get(arm, []))
+        tool_links = {t[0] for t in getattr(self.model, "tools", ())}
+        use = [l for l in links if l in tool_links] or links[-1:]
+        return [self.model.prim_links.index(l) for l in use if l in self.model.prim_links]
+
+    def _touch_exempt(self, arm: str, obs: dict, q_goal: Sequence[float]) -> tuple:
+        """去掉目标姿态下末端本身压着的外部障碍体素（要摸的物体表面）。返回 (新的 obs, 去掉几个)。"""
+        from robot_platform.perception.obstacles import robot_distance
+
+        C = np.asarray(obs["C"], dtype=float).reshape(-1, 3)
+        ids = self._tool_link_ids(arm)
+        if not len(C) or not ids:
+            return obs, 0
+        q = self._q(self._body_q(), {arm: np.asarray(q_goal, dtype=float).reshape(-1)})
+        cut = float(obs["r"]) + TOUCH_CLEAR_M
+        with self._lock:
+            d = robot_distance(self.model, q, C, cut, links=ids, hit_only=True)
+        hit = np.isfinite(d)
+        if not hit.any():
+            return obs, 0
+        return {**obs, "C": np.asarray(C[~hit], dtype=np.float32)}, int(hit.sum())
 
     # ------------------------------------------------------------ 闸门
     def check_move(
@@ -254,8 +365,12 @@ class CollisionGuard:
         q_from: Sequence[float],
         q_to: Sequence[float],
         others: Mapping[str, Sequence[Sequence[float]]],
+        external=True,
     ) -> dict:
         """查 arm 从 q_from 直线走到 q_to 的路径；会撞就抛 CollisionBlocked。返回检查摘要。
+
+        external=False：这一步不看外部障碍（只查自碰撞），给本来就要碰到物体的动作用（碰点的最后一段）。
+        external="touch"：外部障碍照常查，只放过目标姿态下末端本身压着的那块（要摸的物体表面），见 _touch_exempt。
 
         纯 Python 循环，一次几十到几百 ms：有 source 时放进 IK 子进程算（tasks/ik_worker.py），
         否则同进程里 100 Hz 控制循环会被 GIL 卡住、手臂发颤。
@@ -264,9 +379,21 @@ class CollisionGuard:
             return {"checked": False}
         t0 = time.perf_counter()
         self.sync_tools()
+        obs, err = self._obstacles(arm) if external else (None, "")
+        if err:
+            blk = {"arm": arm, "pair": [], "pair_text": f"外部避障（{EXTERNAL[self.external]}）没数据",
+                   "distance_mm": 0.0, "at": 0.0, "margin_mm": self.margin_m * 1000.0, "no_data": True,
+                   "time": time.strftime("%H:%M:%S")}
+            with self._lock:
+                self.last_block = blk
+            raise CollisionBlocked(f"外部避障（{EXTERNAL[self.external]}）没数据：{err}。等数据来了再动，"
+                                   f"或在「配置 → 避障」里把外部避障关掉。")
+        exempt = 0
+        if external == "touch" and obs is not None:
+            obs, exempt = self._touch_exempt(arm, obs, q_to)
         args = (arm, np.asarray(q_from, dtype=float).reshape(-1), np.asarray(q_to, dtype=float).reshape(-1),
                 {k: [np.asarray(v, dtype=float) for v in vs] for k, vs in others.items()},
-                self._body_q(), float(self.margin_m))
+                self._body_q(), float(self.margin_m), obs)
         if self._source is not None:
             from robot_platform.tasks import ik_worker
 
@@ -274,6 +401,10 @@ class CollisionGuard:
         else:
             res = self._check_core(*args)
         res["ms"] = (time.perf_counter() - t0) * 1000.0
+        if obs is not None:
+            res["external_voxels"] = int(len(obs["C"]))
+            if external == "touch":
+                res["touch_exempt"] = exempt
         blk = res.pop("block", None)
         if blk is not None:
             blk["time"] = time.strftime("%H:%M:%S")
@@ -284,6 +415,12 @@ class CollisionGuard:
             side = "左" if arm == "left" else "右"
             t = blk["at"]
             where = "目标姿态" if t >= 1.0 else f"走到 {t * 100:.0f}% 处"
+            if blk.get("closer"):
+                raise CollisionBlocked(
+                    f"碰撞检查拦下：{side}手已在余量以内（{blk['pair_text']}，现在{'穿透' if blk['start_mm'] < 0 else '间距'} "
+                    f"{abs(blk['start_mm']):.1f} mm，余量 {blk['margin_mm']:.0f} mm），只能往远离的方向走；"
+                    f"这一步会变成 {blk['distance_mm']:.1f} mm。"
+                )
             raise CollisionBlocked(
                 f"碰撞检查拦下：{side}手{where}会{'撞上' if dk < 0 else '贴近'}"
                 f"（{blk['pair_text']}，{'穿透' if dk < 0 else '间距'} {abs(dk) * 1000:.1f} mm，"
@@ -301,14 +438,23 @@ class CollisionGuard:
         others: Mapping[str, Sequence[Sequence[float]]],
         limits: np.ndarray,
         budget_s: float = 4.0,
+        external=True,
     ) -> dict:
-        """直线会碰时找绕行路线。返回 {"path": [中间点..., 目标] 或 None, "reason", "ms", ...}，同时记到 last_plan。"""
+        """直线会碰时找绕行路线。返回 {"path": [中间点..., 目标] 或 None, "reason", "ms", ...}，同时记到 last_plan。
+        external=False：不看外部障碍；external="touch"：放过目标处末端压着的那块（同 check_move）。"""
         t0 = time.perf_counter()
         self.sync_tools()
+        obs, err = self._obstacles(arm) if external else (None, "")
+        exempt = 0
+        if external == "touch" and obs is not None and not err:
+            obs, exempt = self._touch_exempt(arm, obs, q_to)
         args = (arm, np.asarray(q_from, dtype=float).reshape(-1), np.asarray(q_to, dtype=float).reshape(-1),
                 {k: [np.asarray(v, dtype=float) for v in vs] for k, vs in others.items()},
-                self._body_q(), float(self.margin_m), np.asarray(limits, dtype=float), float(budget_s), self.planner)
-        if self._source is not None:
+                self._body_q(), float(self.margin_m), np.asarray(limits, dtype=float), float(budget_s), self.planner,
+                obs)
+        if err:
+            res = {"path": None, "reason": f"外部避障（{EXTERNAL[self.external]}）没数据：{err}"}
+        elif self._source is not None:
             from robot_platform.tasks import ik_worker
 
             res = ik_worker.run(_remote_plan, self._remote_source(), self.arm_joints, *args)
@@ -319,7 +465,8 @@ class CollisionGuard:
         info = {"arm": arm, "time": time.strftime("%H:%M:%S"), "ok": path is not None,
                 "planner": res.get("planner") or self.planner, "backend": self.model.backend, "mode": res.get("mode"),
                 "waypoints": 0 if path is None else len(path) - 1, "ms": res["ms"],
-                "reason": res.get("reason") or "", "nodes": res.get("nodes"), "edges": res.get("edges")}
+                "reason": res.get("reason") or "", "nodes": res.get("nodes"), "edges": res.get("edges"),
+                "touch_exempt": exempt if external == "touch" else None}
         if path is not None:
             q = [np.asarray(q_from, dtype=float), *[np.asarray(p) for p in path]]
             info["length_rad"] = float(sum(np.linalg.norm(b - a) for a, b in zip(q, q[1:])))
@@ -328,11 +475,14 @@ class CollisionGuard:
             self.last_plan = info
         return res
 
-    def _check_core(self, arm, q0, q1, others, base, margin) -> dict:
+    def _check_core(self, arm, q0, q1, others, base, margin, obs=None) -> dict:
         """路径检查本体（可在子进程里跑）：不改状态、不抛错，结果里带 block 表示会撞。"""
         variants = self._variants(arm, others)
-        thresh = self._thresh(arm, q0, variants, base, margin)
-        return self._sweep(arm, q0, q1, variants, thresh, base, margin)
+        d0 = self._d0(arm, q0, variants, base, obs)
+        thresh = [self._thresh_from(d, margin) for d in d0]
+        # 起点已在余量以内的对：终点至少和起点一样远（只许往外走）
+        floor = [np.where(d < margin, d, -np.inf) for d in d0]
+        return self._sweep(arm, q0, q1, variants, thresh, base, margin, end_floor=floor, obs=obs)
 
     def _variants(self, arm, others) -> List[dict]:
         """另一只手要查的各个姿态组合（指令角 / 目标角 / 剩余中间点，去重）。"""
@@ -350,19 +500,26 @@ class CollisionGuard:
                     for combo in itertools.product(*[_uniq(others[k]) or [None] for k in names])]
         return variants or [{}]
 
-    def _thresh(self, arm, q0, variants, base, margin) -> List[np.ndarray]:
-        """每对的下限：平时是余量；起点就已比「余量 + 2 mm」近的，只要求不比起点更近 2 mm。"""
-        idx = self._arm_pairs[arm]
-        return [np.minimum(margin, self.model.evaluate(self._q(base, {**o, arm: q0}), NEAR_M, idx) - DEEPER_TOL_M)
-                for o in variants]
+    def _d0(self, arm, q0, variants, base, obs=None) -> List[np.ndarray]:
+        return [self._eval(arm, self._q(base, {**o, arm: q0}), obs) for o in variants]
 
-    def _sweep(self, arm, q0, q1, variants, thresh, base, margin, min_step: float = MIN_STEP_M) -> dict:
-        """按给定下限查 q0 → q1 这段直线（保守推进；min_step = 贴着走时每步至少走多远）。"""
-        idx = self._arm_pairs[arm]
+    @staticmethod
+    def _thresh_from(d0: np.ndarray, margin: float) -> np.ndarray:
+        return np.where(d0 >= margin, margin, d0 - DEEPER_TOL_M)
+
+    def _thresh(self, arm, q0, variants, base, margin, obs=None) -> List[np.ndarray]:
+        """每对的下限：起点在余量以外的是余量；起点已在余量以内的，路上不比起点更近 2 mm。"""
+        return [self._thresh_from(d, margin) for d in self._d0(arm, q0, variants, base, obs)]
+
+    def _sweep(self, arm, q0, q1, variants, thresh, base, margin, min_step: float = MIN_STEP_M,
+               end_floor: Optional[List[np.ndarray]] = None, obs: Optional[dict] = None) -> dict:
+        """按给定下限查 q0 → q1 这段直线（保守推进；min_step = 贴着走时每步至少走多远）。
+        end_floor：终点处每对至少要这么远（起点已在余量以内的对 = 起点距离，其余 −inf）。"""
+        idx = self._idx(arm, obs)
         D = q1 - q0
         l1 = float(np.abs(D).sum())
         lev = self._lever[arm]
-        ka, kb = self._pair_k[arm]
+        ka, kb = self._pk(arm, obs)
         absD = np.abs(D)
         # 每对的「表面最大移动速度」（m / 单位路径参数）：两端各自按力臂表算，都在动就相加
         rate = absD @ lev[:, ka] + absD @ lev[:, kb]
@@ -374,7 +531,7 @@ class CollisionGuard:
             q = q0 + t * D
             free = math.inf
             for vi, o in enumerate(variants):
-                d = self.model.evaluate(self._q(base, {**o, arm: q}), NEAR_M, idx)
+                d = self._eval(arm, self._q(base, {**o, arm: q}), obs)
                 n_eval += 1
                 bad = np.nonzero(d < thresh[vi])[0]
                 if bad.size:
@@ -382,9 +539,20 @@ class CollisionGuard:
                     dk = float(d[bad].min())
                     return {
                         "checked": True, "arm": arm, "evals": n_eval,
-                        "block": {"arm": arm, "pair": list(self.model.pairs[k]), "pair_text": self._pair_text(k),
+                        "block": {"arm": arm, "pair": self._pair(k), "pair_text": self._pair_text(k),
                                   "distance_mm": dk * 1000.0, "at": t, "margin_mm": margin * 1000.0},
                     }
+                if end_floor is not None and t >= 1.0 and l1 >= 1e-9 and d.size:
+                    worse = np.nonzero(d < end_floor[vi])[0]
+                    if worse.size:
+                        j = worse[np.argmin(d[worse] - end_floor[vi][worse])]
+                        k = int(idx[j])
+                        return {
+                            "checked": True, "arm": arm, "evals": n_eval,
+                            "block": {"arm": arm, "pair": self._pair(k), "pair_text": self._pair_text(k),
+                                      "distance_mm": float(d[j]) * 1000.0, "at": 1.0, "margin_mm": margin * 1000.0,
+                                      "start_mm": float(end_floor[vi][j]) * 1000.0, "closer": True},
+                        }
                 if d.size:
                     # 每对能安全走多远（路径参数）取最小
                     free = min(free, float((np.maximum(d - thresh[vi], min_step) / rate).min()))
@@ -395,40 +563,40 @@ class CollisionGuard:
         return {"checked": True, "arm": arm, "evals": n_eval,
                 "closest_mm": None if not math.isfinite(closest) else closest * 1000.0}
 
-    def _plan_core(self, arm, q0, q1, others, base, margin, limits, budget_s, planner_name="builtin") -> dict:
+    def _plan_core(self, arm, q0, q1, others, base, margin, limits, budget_s, planner_name="builtin",
+                   obs=None) -> dict:
         """绕行规划本体（可在子进程里跑）：目标本身会碰就不规划；否则 RRT-Connect 找折线。"""
         from robot_platform.collision import planner
 
         variants = self._variants(arm, others)
-        thresh = self._thresh(arm, q0, variants, base, margin)
-        end = self._sweep(arm, q1, q1, variants, thresh, base, margin)
+        thresh = self._thresh(arm, q0, variants, base, margin, obs)
+        end = self._sweep(arm, q1, q1, variants, thresh, base, margin, obs=obs)
         if "block" in end:
             b = end["block"]
             return {"path": None, "reason": f"目标姿态本身就{'撞上' if b['distance_mm'] < 0 else '贴近'}"
                                             f"（{b['pair_text']}，{abs(b['distance_mm']):.1f} mm），没法绕"}
 
         def exact_ok(a, b):
-            return "block" not in self._sweep(arm, a, b, variants, thresh, base, margin)
+            return "block" not in self._sweep(arm, a, b, variants, thresh, base, margin, obs=obs)
 
         # 搜索时下限加厚 COARSE_M、贴着走的最小步也取 COARSE_M：离障碍 1 cm 内就算不通，算的次数少得多。
         # 这样搜出的每段对原下限仍是安全的（每步走的距离不超过多出来的那 1 cm）；
         # 起点 / 目标本来就贴近的连杆对下限加不上去，所以最后再按原精度把整条复查一遍，不过就退回精确搜索。
-        idx = self._arm_pairs[arm]
-
         def _d(q):
-            return [self.model.evaluate(self._q(base, {**o, arm: q}), NEAR_M, idx) for o in variants]
+            return [self._eval(arm, self._q(base, {**o, arm: q}), obs) for o in variants]
 
         coarse = [np.minimum(t + COARSE_M, np.maximum(t, np.minimum(a, b) - DEEPER_TOL_M))
                   for t, a, b in zip(thresh, _d(q0), _d(q1))]
 
         def coarse_ok(a, b):
-            return "block" not in self._sweep(arm, a, b, variants, coarse, base, margin, min_step=COARSE_M)
+            return "block" not in self._sweep(arm, a, b, variants, coarse, base, margin, min_step=COARSE_M,
+                                              obs=obs)
 
         def coarse_point(q):
-            return "block" not in self._sweep(arm, q, q, variants, coarse, base, margin)
+            return "block" not in self._sweep(arm, q, q, variants, coarse, base, margin, obs=obs)
 
         def exact_point(q):
-            return "block" not in self._sweep(arm, q, q, variants, thresh, base, margin)
+            return "block" not in self._sweep(arm, q, q, variants, thresh, base, margin, obs=obs)
 
         use_ompl = planner_name == "ompl" and planner.planner_available("ompl")
 
@@ -471,7 +639,7 @@ class CollisionGuard:
                 d = self.model.evaluate(q, 0.15)
             if d.size:
                 k = int(np.argmin(d))
-                out["nearest"] = {"pair": list(self.model.pairs[k]), "pair_text": self._pair_text(k),
+                out["nearest"] = {"pair": self._pair(k), "pair_text": self._pair_text(k),
                                   "distance_mm": float(d[k]) * 1000.0, "capped": bool(d[k] >= 0.15 - 1e-9)}
                 per_arm = {}
                 for arm, idx in self._arm_pairs.items():
@@ -484,6 +652,48 @@ class CollisionGuard:
                 out["close"] = [{"pair": list(self.model.pairs[j]), "pair_text": self._pair_text(int(j)),
                                  "distance_mm": float(d[j]) * 1000.0} for j in close[np.argsort(d[close])]]
         return out
+
+    def pose_clearance(self, arm: str, q: Sequence[float],
+                       others: Optional[Mapping[str, Sequence[float]]] = None) -> Optional[dict]:
+        """arm 停在 q（另一只手按 others 给的角，没给就用零位）时这只手的最近自碰撞距离。
+
+        只看自碰撞（选逆解用；外部障碍和路径仍由 check_move 管）。返回 {"distance_m", "pair_text"}，
+        避障关着或这只手没有连杆对时返回 None。
+        """
+        if not self.enabled or arm not in self._arm_pairs or not self._arm_pairs[arm].size:
+            return None
+        arms = {k: np.asarray(v, dtype=float) for k, v in (others or {}).items() if k in self.arm_joints and k != arm}
+        arms[arm] = np.asarray(q, dtype=float).reshape(-1)
+        qd = self._q(self._body_q(), arms)
+        if self._source is not None:
+            from robot_platform.tasks import ik_worker
+
+            d = ik_worker.run(_remote_eval, self._remote_source(), self.arm_joints, qd, NEAR_M)
+        else:
+            d = self.model.evaluate(qd, NEAR_M)
+        idx = self._arm_pairs[arm]
+        j = int(idx[np.argmin(d[idx])])
+        return {"distance_m": float(d[j]), "pair_text": self._pair_text(j)}
+
+    def pose_external_clearance(self, arm: str, q: Sequence[float],
+                                others: Optional[Mapping[str, Sequence[float]]] = None) -> Optional[dict]:
+        """arm 停在 q 时这只手离外部障碍的最近距离（选逆解用）。没开外部避障 / 没数据 / 没体素返回 None。"""
+        if not self.enabled or arm not in self._obs_ext or self.external == "none":
+            return None
+        self.sync_tools()
+        obs, err = self._obstacles(arm)
+        if err or obs is None or not len(obs["C"]):
+            return None
+        from robot_platform.perception.obstacles import link_obstacle_distance
+
+        arms = {k: np.asarray(v, dtype=float) for k, v in (others or {}).items() if k in self.arm_joints and k != arm}
+        arms[arm] = np.asarray(q, dtype=float).reshape(-1)
+        qd = self._q(self._body_q(), arms)
+        d = link_obstacle_distance(self.model, qd, obs["C"], self._obs_ext[arm][2], obs["r"], NEAR_M)
+        if not len(d):
+            return None
+        j = int(np.argmin(d))
+        return {"distance_m": float(d[j]), "pair_text": self._pair_text(int(self._obs_ext[arm][0][j]))}
 
     def geometry(self) -> dict:
         """给三维显示：各连杆系下的图元。"""
@@ -535,16 +745,17 @@ def _remote_guard(source, arm_joints) -> Optional[CollisionGuard]:
     return g
 
 
-def _remote_check(source, arm_joints, arm, q0, q1, others, base, margin) -> dict:
+def _remote_check(source, arm_joints, arm, q0, q1, others, base, margin, obs=None) -> dict:
     g = _remote_guard(source, arm_joints)
-    return {"checked": False} if g is None else g._check_core(arm, q0, q1, others, base, margin)
+    return {"checked": False} if g is None else g._check_core(arm, q0, q1, others, base, margin, obs)
 
 
-def _remote_plan(source, arm_joints, arm, q0, q1, others, base, margin, limits, budget_s, planner_name) -> dict:
+def _remote_plan(source, arm_joints, arm, q0, q1, others, base, margin, limits, budget_s, planner_name,
+                 obs=None) -> dict:
     g = _remote_guard(source, arm_joints)
     if g is None:
         return {"path": None, "reason": "子进程里没有碰撞模型"}
-    return g._plan_core(arm, q0, q1, others, base, margin, limits, budget_s, planner_name)
+    return g._plan_core(arm, q0, q1, others, base, margin, limits, budget_s, planner_name, obs)
 
 
 def _remote_eval(source, arm_joints, q, near) -> np.ndarray:

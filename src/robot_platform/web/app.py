@@ -27,6 +27,8 @@ from robot_platform.hw.backends.base import Backend, LiftDriver, LiftReader, Sta
 from robot_platform.hw.lift_control import LiftController
 from robot_platform.perception.detect_localize import DetectLocalize
 from robot_platform.perception.lidar_api import LidarAPI
+from robot_platform.perception.obstacle_api import ObstacleAPI
+from robot_platform.perception.perception_worker import PerceptionWorker, worker_args
 from robot_platform.tasks import ik_worker
 from robot_platform.tasks.board_touch import BoardTouch, BoardTouchEnv
 from robot_platform.tasks.spatial_points import SpatialPoints
@@ -42,13 +44,14 @@ from robot_platform.web.reset_confirm import ResetConfirm
 from robot_platform.web.api.single_pose import SinglePoseMixin
 from robot_platform.web.api.suction import SuctionMixin
 from robot_platform.web.api.collision import CollisionMixin
+from robot_platform.web.api.motion import MotionMixin
 
 
 MOTION_CORE_MODES = ("inprocess", "ipc")
 
 
 class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMixin, RuntimeMixin,
-          SinglePoseMixin, SuctionMixin, CollisionMixin):
+          SinglePoseMixin, SuctionMixin, CollisionMixin, MotionMixin):
     def __init__(self, settings, kin: RobotKinematics, allow_real_motion: bool, backend: Backend, *,
                  motion_core: str = "inprocess", core_dir: Optional[str] = None):
         if motion_core not in MOTION_CORE_MODES:
@@ -74,6 +77,9 @@ class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMi
         # 页面复位（急停 / 守护层）的一次性确认令牌：复位要人在弹窗里确认（web/reset_confirm.py）
         self.reset_confirm = ResetConfirm()
         self._lock = threading.Lock()
+        # 正在为工作姿态 / 单姿态到位 / 碰点走的这段：页面手动目标不解锁工作姿态（同事 11-30 的逻辑）
+        self._work_pose_motion = False
+        self._grav_models: dict = {}
         self.payload = PayloadAPI(self)
         self.tcp = TcpSession()
         self.points = SpatialPoints()
@@ -95,8 +101,11 @@ class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMi
             self.points.restore_active()
         except (OSError, json.JSONDecodeError, ValueError):
             traceback.print_exc()
+        # 相机和外部障碍都在感知子进程里（按需起、空闲自己退）；必须在 handeye / obstacles 之前建好
+        self.perception = PerceptionWorker(lambda: worker_args(self))
         self.handeye = HandEyeAPI(self)
         self.lidar = LidarAPI(self)
+        self.obstacles = ObstacleAPI(self)
         # 多初值 IK 在子进程里算（不占主进程 GIL，控制循环不卡），启动时先把子进程起好
         ik_worker.warm()
 
@@ -162,6 +171,17 @@ class App(StateMixin, LiftMixin, ChassisMixin, TcpMixin, WorkPoseMixin, PointsMi
         if getattr(cam, "kind", "stereo") != "stereo":
             raise ValueError("棋盘触摸目前只支持双目相机（G1D）；RGB-D 相机的深度取点还没接入")
         return T, cam, lambda: he._matcher_for(he._calib_yaml(cfg))
+
+    def gravity_model(self, arm: str):
+        """这只手的重力模型（纯计算，和前馈用的同一份 URDF / base_link）；称重和仿真挂负载用。
+        核心可能在另一个进程里，所以这里自己按 URDF 建，不去拿控制循环里的那份。"""
+        from robot_platform.control.arm_gravity import ArmGravity
+
+        with self._lock:
+            g = self._grav_models.get(arm)
+            if g is None:
+                g = self._grav_models[arm] = ArmGravity(arm, self.settings.urdf, self.settings.base_link)
+            return g
 
     def motion(self) -> MotionCore:
         """运控核心：页面臂控指令和任务都只经它动手臂（进程内就是运控核心本身）；只读模式下抛 PermissionErrorMotion。"""

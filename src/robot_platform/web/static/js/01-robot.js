@@ -29,7 +29,7 @@ function applyRobotCaps(caps) {
   });
   show("chassis-speed-wrap", !!caps.chassis);
   show("chassis-yaw-wrap", !!caps.chassis);
-  show("keys-on-wrap", !!(caps.chassis || caps.lift));
+  show("keys-on-wrap", true);  // 键盘还管手臂 TCP、急停，不依赖底盘 / 立柱
   show("lift-hold-speed-wrap", !!caps.lift);
   if (caps.chassis && $("chassis-speed")) $("chassis-speed").max = String(caps.chassis.max_lin_mps);
   if (caps.chassis && $("chassis-yaw")) {

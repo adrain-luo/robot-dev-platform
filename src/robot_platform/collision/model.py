@@ -110,7 +110,7 @@ class CollisionModel:
         self.urdf_path, self.base_link = Path(urdf_path), base_link
         self.tree = UrdfTree(urdf_path, base_link)
         self.spec = spec
-        self.tools = tuple(tools)
+        self.tools = normalize_tools(tools)
         prims: Dict[str, list] = {}
         for link, lst in tool_prims(spec, self.tools).items():
             prims.setdefault(link, []).extend(lst)
@@ -121,6 +121,7 @@ class CollisionModel:
         from robot_platform.collision.geometry import prism_frame, prism_planes, prism_poly
 
         A, B, R, owner = [], [], [], []
+        self.tool_src: Dict[int, dict] = {}  # 末端图元的下标 → 原始描述（coal 后端要其中的凸包点）
         polys: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}
         self.prism_src: Dict[int, dict] = {}
         for li, link in enumerate(self.prim_links):
@@ -135,10 +136,14 @@ class CollisionModel:
                     rb = float(np.sqrt((np.linalg.norm(V - c2, axis=1).max()) ** 2 + (0.5 * (z1 - z0)) ** 2))
                     polys[len(A)] = (N, D)
                     self.prism_src[len(A)] = p
+                    if p.get("tool"):  # 末端模型的一段（有向外接长方体）；coal 后端仍按它的凸包算
+                        self.tool_src[len(A)] = p
                     A.append(c)
                     B.append(c)
                     R.append(rb)
                 else:
+                    if p.get("tool"):
+                        self.tool_src[len(A)] = p
                     A.append(p["a"])
                     B.append(p["b"])
                     R.append(float(p["r"]))
@@ -434,15 +439,42 @@ class CollisionModel:
 TOOL_RADIUS_M = 0.03
 
 
+def normalize_tools(tools) -> tuple:
+    """末端统一成可比较、可哈希的元组：((连杆, (x, y, z)), ...)；带末端模型的是 (连杆, (x, y, z), ref)，
+    ref 见 tool_geom.make_ref。JSON 传过来的列表也能认。"""
+    out = []
+    for t in tools or ():
+        link, p = str(t[0]), tuple(round(float(v), 5) for v in t[1])
+        ref = t[2] if len(t) > 2 else None
+        if ref:
+            from robot_platform.collision.tool_geom import norm_boxes
+
+            path, scale, xyz, rpy, stamp = ref[:5]
+            boxes = ref[5] if len(ref) > 5 else ()
+            out.append((link, p, (str(path), float(scale), tuple(float(v) for v in xyz),
+                                  tuple(float(v) for v in rpy), str(stamp), norm_boxes(boxes))))
+        else:
+            out.append((link, p))
+    return tuple(out)
+
+
 def tool_prims(spec: dict, tools: Sequence) -> Dict[str, list]:
-    """末端：每只手一根胶囊体，法兰（腕末端连杆系原点）→ TCP 点。tools = ((连杆, (x, y, z)), ...)，
-    没生效 TCP 的手不在里面，就只有腕本身。半径取 collision.json 的 tool.r。"""
+    """末端碰撞体。tools 见 normalize_tools；没生效 TCP 的手不在里面，就只有腕本身。
+    - 有末端模型（STL）：按模型切成几段，每段一个凸包 / 胶囊（tool_geom.tool_segments）；
+    - 没有：一根胶囊，法兰（腕末端连杆系原点）→ TCP 点，半径取 collision.json 的 tool.r。"""
+    from robot_platform.collision.tool_geom import tool_segments
+
     cfg = spec.get("tool") or {}
     r = float(cfg.get("r", TOOL_RADIUS_M))
     flange = [float(v) for v in cfg.get("flange", [0.0, 0.0, 0.0])]
     out: Dict[str, list] = {}
-    for link, tcp in tools:
-        out.setdefault(link, []).append({"a": flange, "b": [float(v) for v in tcp], "r": r, "tool": True})
+    for t in tools:
+        link, tcp = t[0], t[1]
+        segs = tool_segments(tuple(t[2])) if len(t) > 2 and t[2] else ()
+        if segs:
+            out.setdefault(link, []).extend(dict(s) for s in segs)
+        else:
+            out.setdefault(link, []).append({"a": flange, "b": [float(v) for v in tcp], "r": r, "tool": True})
     return out
 
 

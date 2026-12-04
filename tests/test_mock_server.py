@@ -183,7 +183,7 @@ def test_robot_caps(mock_server):
     """前端靠它决定显示哪些控件：G1D 有立柱、腰可转、非腿式。"""
     c = mock_server.get("/api/robot")
     assert c["name"] == "g1d" and c["label"] == "G1D" and c["backend"] == "mock"
-    assert c["lift"]["stroke_max_mm"] == 420 and c["waist"]["movable"] is True
+    assert abs(c["lift"]["stroke_max_mm"] - 428.2) < 1e-6 and c["waist"]["movable"] is True
     assert [j["motor"] for j in c["waist"]["joints"]] == [12]  # G1D 没有腰俯仰
     assert c["legged"] is False and c["transitions"] is False
     # 非腿式：没有腿的显示关节，只有按躯干 IMU 摆的腰俯仰（只给三维看）

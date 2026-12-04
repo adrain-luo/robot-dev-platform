@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence, Union
 
 import numpy as np
 
+from g1_contracts.motion import external_mode
 from g1_contracts.motion import MotionRejected, MotionState, Resource, SafetyState, Stamp
 from g1_motion_client import CoreConnection, CoreError, CoreUnavailable, MotionClient, RemoteLease
 from robot_platform.control.motion_core import ARM_RESOURCES, resource_for_arm
@@ -252,8 +253,10 @@ class RemoteMotionCore:
             raise _translate(exc) from None
         return RemotePlatformLease(self, inner)
 
-    def lease_arm(self, arm: str, owner: str) -> "RemotePlatformLease":
-        return self.lease([resource_for_arm(arm)], owner)
+    def lease_arm(self, arm: str, owner: str, *, check: bool = True, external=True) -> "RemotePlatformLease":
+        lease = self.lease([resource_for_arm(arm)], owner)
+        lease.set_defaults(check=check, external=external)
+        return lease
 
 
 class RemotePlatformLease:
@@ -262,6 +265,12 @@ class RemotePlatformLease:
     def __init__(self, core: RemoteMotionCore, inner: RemoteLease) -> None:
         self._core = core
         self._inner = inner
+        self.check_default = True  # 这个租约发目标时的默认值（lease_arm 设）；check() 是查租约有没有失效
+        self.external = True
+
+    def set_defaults(self, *, check: bool = True, external=True) -> None:
+        self.check_default = bool(check)
+        self.external = external_mode(external)
 
     # ---- 协议（照转）
     @property
@@ -286,8 +295,9 @@ class RemotePlatformLease:
     def cancel(self) -> None:
         self._inner.cancel()
 
-    def goal(self, resource, path, *, timeout_ms=None, allow_detour=False):
-        return self._wrap(self._inner.goal, resource, path, timeout_ms=timeout_ms, allow_detour=allow_detour)
+    def goal(self, resource, path, *, timeout_ms=None, allow_detour=False, check=True, external=True, externals=None):
+        return self._wrap(self._inner.goal, resource, path, timeout_ms=timeout_ms, allow_detour=allow_detour,
+                          check=check, external=external, externals=externals)
 
     def stream(self, resource, q, *, valid_for_ms=200, derived_from=None, speed_scale=1.0):
         return self._wrap(self._inner.stream, resource, q, valid_for_ms=valid_for_ms, derived_from=derived_from,
@@ -320,9 +330,16 @@ class RemotePlatformLease:
         return ARM_RESOURCES[self._res(resource)]
 
     def move_to(self, q: Sequence[float], *, timeout_ms: Optional[int] = None, allow_detour: bool = False,
-                resource: Optional[Resource] = None):
+                resource: Optional[Resource] = None, check: Optional[bool] = None, external=None):
         return self.goal(self._res(resource), [[float(v) for v in q]], timeout_ms=timeout_ms,
-                         allow_detour=allow_detour)
+                         allow_detour=allow_detour, check=self.check_default if check is None else check,
+                         external=self.external if external is None else external)
+
+    def move_through(self, qs, *, externals=None, allow_detour: bool = False, timeout_ms: Optional[int] = None,
+                     resource: Optional[Resource] = None, check: Optional[bool] = None):
+        ext = list(externals) if externals is not None else [self.external] * len(qs)
+        return self.goal(self._res(resource), [[float(v) for v in q] for q in qs], timeout_ms=timeout_ms,
+                         allow_detour=allow_detour, check=self.check_default if check is None else check, externals=ext)
 
     def status(self, resource: Optional[Resource] = None) -> dict:
         return self._core.arm_view_status(self.arm_name(resource))

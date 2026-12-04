@@ -46,6 +46,16 @@ class RuntimeMixin:
 
                 snap["message"] = f"已切到{IK_LABELS.get(out.get('ik_mode'), out.get('ik_mode'))} IK"
                 return snap
+            if path == "/api/runtime-config/tcp-speed":
+                # 不受配置锁定：每只手的末端（TCP）平移限速，0 / 空 = 不限
+                arm = str(body.get("arm") or "")
+                doc = self.set_tcp_speed(arm, body.get("mms"))
+                snap = self.runtime.snapshot()
+                snap["ok"] = True
+                v = doc.get(arm)
+                side = "左" if arm == "left" else "右"
+                snap["message"] = f"{side}臂末端限速：{'不限' if v is None else f'{v:g} mm/s'}"
+                return snap
             if path == "/api/runtime-config":
                 return self.runtime.snapshot()
             return {"ok": False, "error": "没有这个配置接口"}

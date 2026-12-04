@@ -96,6 +96,9 @@ input:focus, select:focus { border-color: #8fbfb6; box-shadow: 0 0 0 3px rgba(15
 .meta { margin-top: 1px; color: #c5ced8; font-size: 12px; white-space: nowrap; }
 #msg.ok { color: #8ee0b5; }
 #msg.err { color: #ffb4ae; }
+/* 出错时整段显示（拦下的原因常常很长，单行省略号会把最关键的后半句截掉）；太长就在框里滚 */
+#msg.err { white-space: pre-line; overflow-wrap: anywhere; overflow-y: auto; max-height: 7.5em; text-overflow: clip;
+  background: rgba(24, 12, 12, .78); padding: 6px 10px; border-radius: 10px; }
 .mast-status { display: flex; gap: 8px; }
 .badge, .pill {
   display: inline-flex; align-items: center; gap: 6px;
@@ -360,7 +363,7 @@ input:focus, select:focus { border-color: #8fbfb6; box-shadow: 0 0 0 3px rgba(15
   background: rgba(163, 59, 50, .1);
   border: 1px solid rgba(163, 59, 50, .25);
 }
-#cfg-lock-badge.locked { color: var(--danger); font-weight: 700; }
+#cfg-lock-badge.locked, #obs-lock-badge.locked { color: var(--danger); font-weight: 700; }
 .cfg-shared { margin-bottom: 10px; }
 .cfg-arms {
   display: grid;
@@ -500,6 +503,15 @@ input:focus, select:focus { border-color: #8fbfb6; box-shadow: 0 0 0 3px rgba(15
 #sp-table-empty { display: none; }
 #sp-table-empty.show { display: block; }
 .tcp-jog-label { margin-top: 10px; font-weight: 650; color: var(--ink); }
+.tcp-jog-mode { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 8px; }
+.tcp-jog-mode label {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
+  background: rgba(28, 25, 21, .06); font-size: 12px; cursor: pointer;
+}
+.tcp-jog-mode input { margin: 0; }
+.tcp-jog-mode label:has(input:checked) { background: var(--ink); color: #fff; }
+.tcp-jog-btn.holding { background: var(--accent, #2f6f5e); color: #fff; }
+.tcp-jog-btn { touch-action: none; user-select: none; -webkit-user-select: none; }
 .tcp-jog-pad {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -806,6 +818,50 @@ input[type="range"] {
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 .dock .keys-switch { border: 1px solid var(--line); background: rgba(255,255,255,.6); }
+.keymap-overlay {
+  position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center;
+  background: rgba(20, 18, 15, .28); pointer-events: none;
+}
+.keymap-overlay[hidden] { display: none; }
+.keymap-card {
+  background: #fffdf8; border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .22); width: min(1080px, calc(100vw - 32px)); color: var(--ink);
+}
+.keymap-card h3 { margin: 0 0 10px; font-size: 15px; }
+.kb { display: flex; gap: 18px; align-items: flex-end; }
+.kb-main { flex: 1 1 auto; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.kb-arrows { flex: 0 0 156px; display: flex; flex-direction: column; gap: 5px; }
+.kb-row { display: flex; gap: 5px; }
+.kb-key {
+  flex: 1 1 0; min-width: 0; height: 48px; border-radius: 7px; padding: 4px 5px;
+  display: flex; flex-direction: column; justify-content: space-between;
+  background: #f1ede6; border: 1px solid #d8d0c3; border-bottom-width: 3px; color: #8a8174;
+}
+.kb-key b { font: 650 12.5px/1 ui-monospace, Menlo, Consolas, monospace; }
+.kb-key small { font-size: 11px; line-height: 1.1; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-key.kb-gap { visibility: hidden; }
+.kb-stop, .kb-leg.kb-stop { --kb: #d1453b; --kb-bg: #fde3e0; }
+.kb-chassis, .kb-leg.kb-chassis { --kb: #2f6fd0; --kb-bg: #dde9fb; }
+.kb-lift, .kb-leg.kb-lift { --kb: #8a4fc8; --kb-bg: #ece2f8; }
+.kb-lt, .kb-leg.kb-lt { --kb: #18866b; --kb-bg: #d3f0e6; }
+.kb-lr, .kb-leg.kb-lr { --kb: #18866b; --kb-bg: #eef9f4; }
+.kb-rt, .kb-leg.kb-rt { --kb: #c26a12; --kb-bg: #fbe5cc; }
+.kb-rr, .kb-leg.kb-rr { --kb: #c26a12; --kb-bg: #fdf4ea; }
+.kb-help, .kb-leg.kb-help { --kb: #57524a; --kb-bg: #e4e0d8; }
+.kb-vision, .kb-leg.kb-vision { --kb: #0c8597; --kb-bg: #d6f1f5; }
+.kb-stop, .kb-chassis, .kb-lift, .kb-lt, .kb-lr, .kb-rt, .kb-rr, .kb-help, .kb-vision {
+  background: var(--kb-bg); border-color: var(--kb); color: var(--kb);
+}
+.kb-lr, .kb-rr { border-style: dashed; border-bottom-style: solid; }
+.kb-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 12px; }
+.kb-leg { font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--kb); background: var(--kb-bg); color: var(--kb); }
+.kb-leg.kb-lr, .kb-leg.kb-rr { border-style: dashed; }
+.keymap-card kbd, .note kbd {
+  display: inline-block; min-width: 1.6em; padding: 1px 5px; border: 1px solid #c9bfae; border-bottom-width: 2px;
+  border-radius: 5px; background: #fff; font: 600 11.5px/1.4 ui-monospace, Menlo, Consolas, monospace; text-align: center;
+}
+.keymap-note { margin: 10px 0 0; font-size: 12px; color: var(--muted, #6b6357); }
+@media (max-width: 900px) { .kb { flex-direction: column; align-items: stretch; } .kb-arrows { flex-basis: auto; width: 156px; align-self: flex-end; } .kb-key small { display: none; } }
 .dock .keys-switch:has(input:checked) { background: #fff3d6; border-color: #e0b44a; }
 .keys-switch small { display: inline-flex; gap: 3px; margin-left: 2px; }
 .keys-switch kbd {
@@ -831,3 +887,20 @@ input[type="range"] {
 /* 末端 · 吸盘 */
 #suction-now.on { color: var(--ok); }
 #suction-now.bad { color: var(--danger); }
+#weigh-mass, .weigh-mass { font-size: 26px; font-weight: 700; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+#weigh-now.on { color: var(--ok); }
+#weigh-now.bad { color: var(--danger); }
+#weigh-now.warn { color: var(--warn); }
+
+/* 服务端页面更新了、这个页面还是旧的（98-stale-page.js） */
+#stale-banner {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 9999;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px);
+  padding: 8px 10px 8px 14px; border-radius: 12px;
+  background: rgba(120, 72, 10, .94); color: #fff4df; font-size: 13px; line-height: 1.4;
+  box-shadow: 0 6px 24px rgba(0,0,0,.35);
+}
+#stale-banner button {
+  flex: none; border: 0; border-radius: 8px; padding: 5px 12px; cursor: pointer;
+  background: #ffd998; color: #3a2405; font-weight: 600;
+}

@@ -1,7 +1,8 @@
 {
   "enabled": true,
-  "margin_m": 0.002,
+  "margin_m": 0.0,
   "detour": true,
   "backend": "coal",
-  "planner": "ompl"
+  "planner": "ompl",
+  "external": "both"
 }

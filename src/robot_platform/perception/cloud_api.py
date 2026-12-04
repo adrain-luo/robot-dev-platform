@@ -152,6 +152,39 @@ class CameraCloudMixin:
             "note": note,
         }
 
+    def torso_cloud(self) -> Tuple[Optional[np.ndarray], str]:
+        """当前相机一帧点云（躯干系，m），给外部障碍用：不出图、不存盘、不改「最近一次匹配」。
+
+        立体匹配用自己的一份匹配器，和页面上的「匹配点云」不抢同一个对象。返回 (点, 错误)。
+        """
+        cfg = load_config()
+        cam = self._camera(cfg)
+        frame = cam.grab(2.0)
+        if frame is None:
+            return None, cam.last_error or "没有画面"
+        T = self._left_cam_to_torso(cfg)
+        if T is None:
+            return None, "没有相机到躯干的外参：先在手眼卡片里调用一组已保存的标定"
+        if frame.depth is not None:
+            pts, _cols = rgbd.depth_to_color_cloud(frame.depth, frame.color, frame.info)
+        else:
+            try:
+                yaml_path = self._calib_yaml(cfg)
+            except FileNotFoundError as exc:
+                return None, str(exc)
+            key = str(yaml_path.resolve())
+            if getattr(self, "_obs_matcher", None) is None or getattr(self, "_obs_matcher_key", "") != key:
+                self._obs_matcher = StereoMatcher(yaml_path)
+                self._obs_matcher_key = key
+            _rect, disp, points_m = self._obs_matcher.match(frame.color, frame.right)
+            z = points_m[:, :, 2]
+            valid = np.isfinite(points_m).all(axis=2) & (disp > 0.5) & (z > 0.15) & (z < 4.0)
+            pts = points_m[valid]
+        if len(pts) < 50:
+            return None, f"有效点只有 {len(pts)}"
+        pts = np.asarray(pts, dtype=float)
+        return pts @ T[:3, :3].T + T[:3, 3], ""
+
     def _save_cloud(self) -> Dict[str, Any]:
         """把最近一次匹配的点云存成二进制 PLY：相机系 _cam、躯干系 _torso 各一份。"""
         last = getattr(self, "_last_cloud", None)

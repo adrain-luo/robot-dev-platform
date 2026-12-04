@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from contextlib import contextmanager
@@ -58,6 +59,9 @@ class _ArmState:
         self._desired = q0.copy()
         # 绕行的剩余中间点（desired_q 是当前这一段的终点，走到就接下一个）；任何地方改 desired_q 都会清掉
         self.path: List[np.ndarray] = []
+        # 末端限速换算出的关节速度上限（rad/s，按各关节最大值算，和 max_speed 同一口径）：当前段 / 各中间段
+        self.seg_speed = math.inf
+        self.path_speed: List[float] = []
         self.float = False
         self.payload_theta: Optional[np.ndarray] = None
         self.payload_name: Optional[str] = None
@@ -75,17 +79,23 @@ class _ArmState:
     def desired_q(self, q: np.ndarray) -> None:
         self._desired = q
         self.path = []
+        self.seg_speed = math.inf
+        self.path_speed = []
 
-    def set_path(self, waypoints: Sequence[np.ndarray]) -> None:
-        """按折线走：先去第一个点，到了再接下一个。"""
+    def set_path(self, waypoints: Sequence[np.ndarray], speeds: Optional[Sequence[float]] = None) -> None:
+        """按折线走：先去第一个点，到了再接下一个。speeds：各段的关节速度上限（末端限速换算的）。"""
         pts = [self.clamp(np.asarray(p, dtype=float)) for p in waypoints]
+        sp = list(speeds) if speeds is not None else [math.inf] * len(pts)
         self._desired = pts[0]
         self.path = pts[1:]
+        self.seg_speed = sp[0]
+        self.path_speed = sp[1:]
 
     def next_waypoint(self) -> None:
         """当前段走完了就切到下一个中间点。"""
         if self.path and float(np.max(np.abs(self._desired - self.cmd_q))) <= 1e-9:
             self._desired = self.path.pop(0)
+            self.seg_speed = self.path_speed.pop(0) if self.path_speed else math.inf
 
     def clamp(self, q: np.ndarray) -> np.ndarray:
         lo, hi = self.limits[:, 0], self.limits[:, 1]
@@ -148,6 +158,10 @@ class ArmLoop:
         self.on_cycle: Optional[Callable[[bool, bool], None]] = None
         # 自碰撞闸门（collision/guard.py）：由 app 装上；None 时不查
         self.collision_guard = None
+        # 末端限速（m/s，每只手一个，None = 不限）：限的是 TCP 点（tcp_point_fn(arm) 给腕末端连杆系下的点，
+        # 没有就按法兰）的平移速度。下目标时按这段关节直线上末端最快处换算成关节速度上限
+        self.tcp_speed: Dict[str, Optional[float]] = {}
+        self.tcp_point_fn = None
         self._stop = threading.Event()
         self._last_err: Optional[str] = None
         self._thread = threading.Thread(target=self._loop, name="arm-loop", daemon=True)
@@ -462,6 +476,10 @@ class ArmLoop:
                 a.payload_theta = np.asarray(theta, float).reshape(4)
                 a.payload_name = name
 
+    def gravity_model(self, arm: str) -> ArmGravity:
+        """这只手前馈用的重力模型（称重按它算，和前馈一致）。"""
+        return self._arm(arm).grav
+
     def payload_theta(self, arm: str) -> Optional[list]:
         a = self._arm(arm)
         with self._lock:
@@ -489,12 +507,58 @@ class ArmLoop:
             "g_torso": [float(v) for v in g],
         }
 
+    TCP_SPEED_ENABLED = False  # 负责人 2026-12-04：末端限速先不带进安全线，只用关节限速
+
+    def set_tcp_speed(self, arm: str, mps: Optional[float]) -> None:
+        """末端限速（同事的功能）。这条分支上没启用：设成“不限”可以，设成具体值就拒绝，免得以为生效了。"""
+        self._arm(arm)
+        v = None if mps is None or not math.isfinite(mps) or mps <= 0 else float(mps)
+        if v is not None and not self.TCP_SPEED_ENABLED:
+            raise PermissionErrorMotion("末端限速在这条分支上没有启用（负责人 2026-12-04 定：先只用关节限速）")
+        self.tcp_speed[arm] = v
+
+    def _tcp_point(self, arm: str) -> np.ndarray:
+        try:
+            p = self.tcp_point_fn(arm) if self.tcp_point_fn is not None else None
+        except Exception:  # noqa: BLE001  读不到 TCP 就按法兰
+            p = None
+        return np.zeros(3) if p is None else np.asarray(p, dtype=float).reshape(3)
+
+    def seg_speed_cap(self, arm: str, q0: Sequence[float], q1: Sequence[float]) -> float:
+        """这段关节直线按末端限速能走多快（rad/s，各关节最大值口径）；不限返回 inf。
+
+        关节直线上末端速度不均匀：沿段取样做 FK，取「末端位移 / 关节位移」最大的那一小段，
+        按它换算（再留 10%），整段都不会超。"""
+        v = self.tcp_speed.get(arm)
+        if not v or not self.TCP_SPEED_ENABLED:
+            return math.inf
+        q0 = np.asarray(q0, dtype=float)
+        D = np.asarray(q1, dtype=float) - q0
+        n = float(np.max(np.abs(D))) if D.size else 0.0
+        if n < 1e-9:
+            return math.inf
+        model = self.kin.arms[arm].model
+        tcp = self._tcp_point(arm)
+        k = int(min(24, max(4, math.ceil(n / 0.04))))
+        pts = []
+        for i in range(k + 1):
+            t, R = model.fk(q0 + D * (i / k))
+            pts.append(np.asarray(t, dtype=float).reshape(3) + np.asarray(R, dtype=float) @ tcp)
+        step = float(np.max(np.linalg.norm(np.diff(np.asarray(pts), axis=0), axis=1)))
+        ratio = step / (n / k)  # 末端 m / 关节 rad
+        if ratio < 1e-6:
+            return math.inf
+        return max(0.005, v / (ratio * 1.1))
+
     def set_target(self, q: Sequence[float], *, arm: str, owner: Optional[str] = None,
-                   detour: bool = False) -> Optional[dict]:
+                   detour: bool = False, check: bool = True, external: bool = True) -> Optional[dict]:
         """给一只手设目标，另一只手不受影响。owner 是占用这只手的任务名（手动来源为 None）。
 
         带 owner 的目标只有在这只手当前正被同一个 owner 占用时才接受：占用被撤销
         （急停、重新接管、释放）之后，旧任务的下一步会被拒绝，而不是在手空着时照样下发。
+
+        check=False：不做碰撞检查（自碰撞和外部障碍都不查），只给明确不需要的流程用（末端负载测量走录好的姿态集）。
+        external=False：只查自碰撞、不看外部障碍，给本来就要碰到物体的动作用（碰点的最后一段）。
 
         detour=True（「到位」类单次目标）：直线会碰时规划一条绕行折线，按中间点依次走；
         返回规划摘要（没绕行返回 None）。连续发的小步目标（点动、跟踪）不要开，规划要零点几秒到几秒。"""
@@ -518,7 +582,7 @@ class ArmLoop:
                     f"「{owner}」对{side_label(arm)}臂的占用已撤销（急停、重新接管或释放），这一步不执行")
 
         target = a.clamp(arr)
-        guard = self.collision_guard
+        guard = self.collision_guard if check else None
         if guard is not None and guard.enabled:
             from robot_platform.collision.guard import CollisionBlocked
 
@@ -529,24 +593,103 @@ class ArmLoop:
                 others = {n: [o.cmd_q.copy(), o.desired_q.copy(), *[p.copy() for p in o.path]]
                           for n, o in self._arms.items() if n != arm}
             try:
-                guard.check_move(arm, q_from, target, others)
+                guard.check_move(arm, q_from, target, others, external=external)
             except CollisionBlocked as exc:
                 if not (detour and guard.detour):
                     raise
-                res = guard.plan_move(arm, q_from, target, others, a.limits)
+                res = guard.plan_move(arm, q_from, target, others, a.limits, external=external)
                 path = res.get("path")
                 if not path:
                     raise CollisionBlocked(f"{exc}\n绕行也没找到：{res.get('reason') or '没有路线'}") from None
+                pts = [q_from, *[a.clamp(np.asarray(p, dtype=float)) for p in path]]
+                caps = [self.seg_speed_cap(arm, p0, p1) for p0, p1 in zip(pts, pts[1:])]
                 with self._lock:
                     _gate()
                     if float(np.max(np.abs(a.cmd_q - q_from))) > 1e-3:
                         raise PermissionErrorMotion(f"规划绕行期间{side_label(arm)}臂动了，路线作废，请重新下目标")
-                    a.set_path(path)
+                    a.set_path(path, caps)
                 return guard.last_plan
+        with self._lock:
+            q_cur = a.cmd_q.copy()
+        cap = self.seg_speed_cap(arm, q_cur, target)
         with self._lock:
             _gate()
             a.desired_q = target
+            a.seg_speed = cap
         return None
+
+    def set_waypoints(self, qs: Sequence[Sequence[float]], *, arm: str, owner: Optional[str] = None,
+                      externals: Optional[Sequence[bool]] = None, check: bool = True,
+                      detour: bool = False) -> List[dict]:
+        """按几个点连着走，中间点不停（到了就接着走下一段，不等停稳）。
+
+        各段先逐段做碰撞检查（externals[i]=False：第 i 段只查自碰撞，不看外部障碍），全过了才下发；
+        有一段会撞：detour=True（且「避障」里开了绕行）就给这一段规划绕行折线、把折线接进去（同样不停）；
+        否则 / 绕不过去整条不走、抛 CollisionBlocked。返回各段绕行的规划摘要（没绕行是空列表）。"""
+        a = self._arm(arm)
+        pts = []
+        for q in qs:
+            arr = np.asarray(q, dtype=float).reshape(-1)
+            if arr.size != a.layout.n or not np.all(np.isfinite(arr)):
+                raise ValueError(f"需要 {a.layout.n} 个有限关节角")
+            pts.append(a.clamp(arr))
+        if not pts:
+            raise ValueError("没有点")
+        ext = list(externals) if externals is not None else [True] * len(pts)
+        if len(ext) != len(pts):
+            raise ValueError("externals 要和点数一样多")
+        if self._engaged:
+            self._require_ready("走点")
+
+        def _gate() -> None:
+            # 和 set_target 同一道闸：急停锁存 / lowstate 过期就拒；占用被撤销后旧 owner 的路线不执行
+            self._refuse_if_blocked_locked()
+            if not self._engaged:
+                raise PermissionErrorMotion("先接管再设目标")
+            if a.float:
+                raise PermissionErrorMotion(f"{side_label(arm)}臂在拖拽，先退出拖拽再走点")
+            if a.owner is not None and a.owner != owner:
+                raise PermissionErrorMotion(f"{side_label(arm)}臂正被「{a.owner}」使用，等它结束或先急停")
+            if owner is not None and a.owner != owner:
+                raise PermissionErrorMotion(
+                    f"「{owner}」对{side_label(arm)}臂的占用已撤销（急停、重新接管或释放），这一步不执行")
+
+        with self._lock:
+            _gate()
+            q_from = a.cmd_q.copy()
+            others = {n: [o.cmd_q.copy(), o.desired_q.copy(), *[p.copy() for p in o.path]]
+                      for n, o in self._arms.items() if n != arm}
+        guard = self.collision_guard if check else None
+        chain = [q_from, *pts]
+        plans: List[dict] = []
+        if guard is not None and guard.enabled:
+            from robot_platform.collision.guard import CollisionBlocked
+
+            out: List[np.ndarray] = []
+            for i in range(len(pts)):
+                e = ext[i] if ext[i] == "touch" else bool(ext[i])
+                try:
+                    guard.check_move(arm, chain[i], chain[i + 1], others, external=e)
+                    out.append(chain[i + 1])
+                except CollisionBlocked as exc:
+                    if not (detour and guard.detour):
+                        raise
+                    res = guard.plan_move(arm, chain[i], chain[i + 1], others, a.limits, external=e)
+                    path = res.get("path")
+                    if not path:
+                        raise CollisionBlocked(
+                            f"{exc}\n（第 {i + 1} 段）绕行也没找到：{res.get('reason') or '没有路线'}") from None
+                    out.extend(a.clamp(np.asarray(p, dtype=float)) for p in path)
+                    plans.append(dict(guard.last_plan or {}, segment=i))
+            pts = out
+            chain = [q_from, *pts]
+        caps = [self.seg_speed_cap(arm, p0, p1) for p0, p1 in zip(chain, chain[1:])]
+        with self._lock:
+            _gate()
+            if float(np.max(np.abs(a.cmd_q - q_from))) > 1e-3:
+                raise PermissionErrorMotion(f"检查期间{side_label(arm)}臂动了，请重新下目标")
+            a.set_path(pts, caps)
+        return plans
 
     # ------------------------------------------------------------ 状态
     def arm_status(self, arm: str) -> dict:
@@ -566,6 +709,9 @@ class ArmLoop:
             "desired_rad": a.desired_q.tolist(),
             # 绕行：还剩几个点（含当前这段的终点）、最终目标
             "detour_left": len(a.path) + 1 if a.path else 0,
+            # 末端限速（mm/s，None = 不限）和它对当前段换算出的关节速度上限
+            "tcp_speed_mms": None if not self.tcp_speed.get(a.layout.name) else self.tcp_speed[a.layout.name] * 1000.0,
+            "seg_speed_rad_s": None if not math.isfinite(a.seg_speed) else a.seg_speed,
             "final_rad": (a.path[-1] if a.path else a.desired_q).tolist(),
             "payload_theta": None if a.payload_theta is None else a.payload_theta.tolist(),
             "payload_name": a.payload_name,
@@ -654,7 +800,8 @@ class ArmLoop:
         return False
 
     def _slew(self, a: _ArmState, dt: Optional[float] = None) -> None:
-        # 每只手各按限速走、互不等待；每拍走的量按实际经过的时间算
+        # 每只手各按限速走、互不等待；每拍走的量按实际经过的时间算。
+        # 末端限速（seg_speed）这条分支上不参与：负责人 2026-12-04 定先只用关节限速
         step = self._speed(a) * (self._dt if dt is None else dt)
         delta = a.desired_q - a.cmd_q
         n = float(np.max(np.abs(delta))) if delta.size else 0.0

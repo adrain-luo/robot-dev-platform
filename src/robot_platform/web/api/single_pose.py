@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from typing import Any, Dict
+import time
 
 import numpy as np
 
@@ -92,12 +93,18 @@ class SinglePoseMixin:
             mode = self.work_pose.ik_mode
             # 7 轴有冗余：同一末端位姿有一族关节解。以记录时的关节角为起点 / 参照，
             # 求解器取最贴近记录姿态的那组（手肘也复现），而不是离当前角最近的那组
+            t_ik = time.monotonic()
             q, miss_mm, ori_deg = solve_pose_ik_by_mode(
                 mode, model, q_rec, zero, p_t, R_t, extra_seeds=[q_now], n_random=12, n_ok_stop=5,
             )
+            ik_s = time.monotonic() - t_ik
             if miss_mm > PLAN_MAX_MM or ori_deg > PLAN_MAX_DEG:
                 raise ValueError(f"到不了「{name}」：位置还差 {miss_mm:.1f} mm，姿态还差 {ori_deg:.1f}°")
-            settle = iden.wait_settle(lease, q, lease.cancelled, SETTLE)
+            self._work_pose_motion = True
+            try:
+                settle = iden.wait_settle(lease, q, lease.cancelled, SETTLE, detour=True)
+            finally:
+                self._work_pose_motion = False
             if lease.cancelled.is_set():
                 raise RuntimeError("已停止")
             st2 = lease.status()
@@ -123,6 +130,12 @@ class SinglePoseMixin:
             "joint_diff_deg": joint_diff,
             "settle_s": float(settle.get("settle_s") or 0.0),
             "settle_timed_out": bool(settle.get("timed_out")),
+            "timing": {"ik_s": ik_s, "plan_s": float(settle.get("plan_s") or 0.0),
+                       "move_s": float(settle.get("move_s") or 0.0), "still_s": float(settle.get("still_s") or 0.0)},
+            "err_vec_mm": [float(v) for v in ((p2 - p_t) * 1000.0).tolist()],
             "message": (f"{side}手已到「{name}」（{mode_label} IK）：末端差 {pos_miss:.1f} mm、{ori_miss:.1f}°，"
-                        f"关节与记录时最大差 {joint_diff:.1f}°"),
+                        f"关节与记录时最大差 {joint_diff:.1f}°"
+                        + (f"；直线会碰，绕行了 {settle['detour'].get('waypoints', 0)} 个中间点"
+                           f"（规划 {settle['detour'].get('ms', 0) / 1000:.1f} s）" if settle.get("detour") else "")),
+            "detour": settle.get("detour"),
         }

@@ -88,6 +88,7 @@ def list_saved() -> List[Dict[str, Any]]:
             "saved_at": doc.get("saved_at") or "",
             "tcp_mm": None if tcp_m is None else [float(v) * 1000.0 for v in tcp_m],
             "source": doc.get("source") or ("mirror" if doc.get("mirrored_from") else "pivot"),
+            "tool_model": doc.get("tool_model") or "",
         })
     return out
 
@@ -420,6 +421,48 @@ class TcpSession:
         status["saved_name"] = name
         return status
 
+    def new_point(self, name: str, arm: str, tip_link: str, tcp_mm, tool_model: str = "",
+                  pick: Optional[Dict[str, Any]] = None, note: str = "", force: bool = False) -> Dict[str, Any]:
+        """标称 TCP：在末端模型（STL）上选出的点，腕坐标系毫米。不改当前应用；覆盖的是已应用的就重新加载。"""
+        name = _check_name(name)
+        if arm not in ("left", "right"):
+            raise ValueError("先选左臂或右臂")
+        try:
+            mm = np.asarray(tcp_mm, dtype=float).reshape(3)
+        except (TypeError, ValueError):
+            raise ValueError("TCP 点需要 3 个数（毫米）")
+        if not np.all(np.isfinite(mm)) or float(np.max(np.abs(mm))) > 500.0:
+            raise ValueError("TCP 点每轴须是有限数，且不超过 ±500 mm")
+        path = _result_path(name)
+        if path.is_file() and not force:
+            raise FileExistsError(f"TCP「{name}」已存在")
+        side = "左" if arm == "left" else "右"
+        doc = {
+            "name": name,
+            "saved_at": datetime.now().isoformat(timespec="seconds"),
+            "arm": arm,
+            "tip_link": tip_link,
+            "base_link": "torso_link",
+            "note": (note or "").strip()[:80] or (f"在末端模型「{tool_model}」上选点（标称）" if tool_model else "手工录入"),
+            "n": 0,
+            "samples": [],
+            "result": _manual_result((mm / 1000.0).tolist()),
+            "source": "stl",
+            "tool_model": str(tool_model or ""),
+            "pick": pick or {},
+            "edits": [],
+        }
+        results_dir().mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc, indent=2, ensure_ascii=False), encoding="utf-8")
+        active = _read_active_map()
+        if self.active_name == name or active.get(arm) == name:
+            self._apply_doc(doc)
+        status = self.status()
+        status["message"] = (f"已保存「{name}」：{side}臂标称 TCP [{', '.join(f'{v:.1f}' for v in mm)}] mm"
+                             "（还没应用，到「管理」里勾选应用）")
+        status["saved_name"] = name
+        return status
+
     def save_edit(self, src: str, tcp_mm, mode: str, name: str = "", note: Optional[str] = None,
                   force: bool = False) -> Dict[str, Any]:
         """保存修正后的偏置（腕坐标系，毫米）。mode=overwrite 覆盖原名；saveas 另存为 name。
@@ -463,7 +506,7 @@ class TcpSession:
         out["saved_at"] = now
         out["result"] = _manual_result((new_mm / 1000.0).tolist())
         out["edits"] = edits[-50:]
-        out["source"] = "flange" if doc.get("source") == "flange" else "edited"
+        out["source"] = doc.get("source") if doc.get("source") in ("flange", "stl") else "edited"
         if mode == "saveas":
             out["edited_from"] = src
             out.pop("mirrored_from", None)

@@ -64,7 +64,7 @@ import math
 from typing import Any, Dict, Optional, Type, TypeVar
 
 from g1_contracts.motion import (
-    CONTRACT_VERSION, Ack, GoalRequest, Lease, LeaseRequest, MotionState, Reason, Resource, SafetyState,
+    CONTRACT_VERSION, Ack, GoalRequest, Lease, LeaseRequest, MotionState, Reason, Resource, SafetyState, external_mode,
     Stamp, StreamSetpoint, Verdict,
 )
 
@@ -216,7 +216,9 @@ def to_wire(obj: Any) -> Dict[str, Any]:
                 "valid_for_ms": obj.valid_for_ms, "speed_scale": float(obj.speed_scale)}
     if isinstance(obj, GoalRequest):
         return {"lease_id": obj.lease_id, "epoch": obj.epoch, "seq": obj.seq, "resource": obj.resource.value,
-                "path": [list(p) for p in obj.path], "timeout_ms": obj.timeout_ms, "allow_detour": obj.allow_detour}
+                "path": [list(p) for p in obj.path], "timeout_ms": obj.timeout_ms, "allow_detour": obj.allow_detour,
+                "check": obj.check, "external": obj.external,
+                "externals": None if obj.externals is None else list(obj.externals)}
     if isinstance(obj, Ack):
         return {"seq": obj.seq, "verdict": obj.verdict.value, "reason": obj.reason.value, "detail": obj.detail}
     if isinstance(obj, MotionState):
@@ -268,17 +270,30 @@ def _from_wire(cls, d):
                               valid_for_ms=_int(d.get("valid_for_ms", 200), "StreamSetpoint.valid_for_ms"),
                               speed_scale=_number(d.get("speed_scale", 1.0), "StreamSetpoint.speed_scale"))
     if cls is GoalRequest:
-        d = _fields(d, cls, ("lease_id", "epoch", "seq", "resource", "path"), ("timeout_ms", "allow_detour"))
+        d = _fields(d, cls, ("lease_id", "epoch", "seq", "resource", "path"),
+                    ("timeout_ms", "allow_detour", "check", "external", "externals"))
         if not isinstance(d["path"], list):
             raise WireError("protocol", "GoalRequest.path must be a list")
         allow = d.get("allow_detour", False)
         if not isinstance(allow, bool):
             raise WireError("protocol", "GoalRequest.allow_detour must be a bool")
+        check = d.get("check", True)
+        if not isinstance(check, bool):
+            raise WireError("protocol", "GoalRequest.check must be a bool")
+        exts = d.get("externals")
+        if exts is not None and not isinstance(exts, list):
+            raise WireError("protocol", "GoalRequest.externals must be a list or null")
+        try:
+            external = external_mode(d.get("external", True), "GoalRequest.external")
+            externals = None if exts is None else tuple(external_mode(v, "GoalRequest.externals") for v in exts)
+        except ValueError as exc:
+            raise WireError("protocol", str(exc)) from None
         return GoalRequest(lease_id=_str(d["lease_id"], "GoalRequest.lease_id"),
                            epoch=_int(d["epoch"], "GoalRequest.epoch"), seq=_int(d["seq"], "GoalRequest.seq"),
                            resource=_enum(Resource, d["resource"], "GoalRequest.resource"),
                            path=tuple(_vector(p, "GoalRequest.path") for p in d["path"]),
-                           timeout_ms=_opt_int(d.get("timeout_ms"), "GoalRequest.timeout_ms"), allow_detour=allow)
+                           timeout_ms=_opt_int(d.get("timeout_ms"), "GoalRequest.timeout_ms"), allow_detour=allow,
+                           check=check, external=external, externals=externals)
     if cls is Ack:
         d = _fields(d, cls, ("seq", "verdict"), ("reason", "detail"))
         return Ack(seq=_int(d["seq"], "Ack.seq"), verdict=_enum(Verdict, d["verdict"], "Ack.verdict"),

@@ -24,6 +24,22 @@ FULL_SPEED_MM_S = 76.5
 # 点动（键盘长按）：多久没收到续命就停；离行程两端多近就不再往那边走
 JOG_DEADMAN_S = 0.5
 _JOG_END_MARGIN_M = 0.002
+# 点动的 HeightAdjust 失败后，这么久之内同方向再按就直接把原因返回给前端（不再静默回 ok）
+_JOG_FAIL_REPORT_S = 30.0
+# 宇树 SDK 的 RPC 错误码（unitree_sdk2py/rpc/internal.py）
+_RPC_CODES = {3102: "发送失败", 3103: "接口没注册", 3104: "超时没回应", 3105: "接口版本不匹配",
+              3106: "返回数据有误", 3107: "租约无效"}
+
+
+def height_adjust_error(code: int, vz: float) -> str:
+    """HeightAdjust 失败码 → 给人看的说明（往上超时多半是到了物理顶端）。"""
+    what = _RPC_CODES.get(int(code), "失败")
+    msg = f"立柱不响应{'升' if vz > 0 else '降' if vz < 0 else '停'}指令（升降服务{what}，HeightAdjust 返回 {code}）"
+    if int(code) == 3104 and vz > 0:
+        msg += "；多半已到物理顶端：「记为最低点」可能记高了，先降到底再重记"
+    elif int(code) == 3104 and vz < 0:
+        msg += "；多半已到物理底端：可以在这里「记为最低点」"
+    return msg
 
 
 class LiftController:
@@ -48,6 +64,8 @@ class LiftController:
         self._stop = threading.Event()
         self._jog_vz: Optional[float] = None  # 点动中：归一化速度
         self._jog_until = 0.0
+        # 最近一次点动失败：(方向 ±1, 说明, 时刻)。stop() 不清它：松键会发 stop，下次按键仍要说出原因
+        self._jog_fail: Optional[Tuple[int, str, float]] = None
 
     def status(self) -> Dict[str, Any]:
         st = self._hispeed.latest()
@@ -82,9 +100,11 @@ class LiftController:
         return None if st is None else float(st.height_m)
 
     def move_limits(self) -> Tuple[float, float]:
-        """允许运动的高度范围 (lo, hi)：出厂最低读数往上一个行程，再放宽到包住记下的最低点。
+        """允许运动的高度范围 (lo, hi)：出厂最低读数、记下的最低点，各自往上一个行程，取两段的并集。
 
-        「记为最低点」只管三维从哪算起；记错了（比真最低高）也不会把立柱锁在那个点上。
+        G1D 立柱读数的零点每次开机都会变（不是绝对位置）：本次开机记下的最低点往上一个行程才是真顶，
+        只按出厂值算会把上段锁死（读数整体上移后 + 一按就当到顶）。
+        记错了（比真最低高）也不会把立柱锁在那个点上：出厂那段照样在范围里。
         没有出厂值时退回按记下的最低点算。
         """
         zero = lift_calib.load_zero()
@@ -92,7 +112,16 @@ class LiftController:
             return zero, zero + self._stroke_max_m
         lo = self._default_zero_m
         hi = self._default_zero_m + self._stroke_max_m
-        return min(lo, zero), max(hi, zero)
+        return min(lo, zero), max(hi, zero + self._stroke_max_m)
+
+    def _end_block(self, vz: float, height: float) -> Optional[str]:
+        """往 vz 方向已经到行程端：返回说明；否则 None。"""
+        lo, hi = self.move_limits()
+        if vz > 0 and height >= hi - _JOG_END_MARGIN_M:
+            return f"立柱已到顶（读数 {height * 1000:.1f} mm，上限 {hi * 1000:.1f} mm），不能再升"
+        if vz < 0 and height <= lo + _JOG_END_MARGIN_M:
+            return f"立柱已到底（读数 {height * 1000:.1f} mm，下限 {lo * 1000:.1f} mm），不能再降"
+        return None
 
     def clamp_height(self, height_m: float) -> float:
         lo, hi = self.move_limits()
@@ -109,9 +138,19 @@ class LiftController:
 
     def jog(self, speed_mm_s: float, hold_s: float = JOG_DEADMAN_S) -> Dict[str, Any]:
         """按速度升降（正为升），hold_s 内没有再调就自动停；到行程两端自动停。"""
-        if self.current_height() is None:
-            return {"ok": False, "error": "还没有立柱高度反馈", **self.status()}
+        cur = self.current_height()
+        if cur is None:
+            return {**self.status(), "ok": False, "error": "还没有立柱高度反馈"}
         vz = max(-1.0, min(1.0, float(speed_mm_s) / FULL_SPEED_MM_S))
+        end = self._end_block(vz, cur)
+        if end:  # 到头了：明说，别回 ok 让前端以为在动
+            return {**self.status(), "ok": False, "error": end, "at_end": True}
+        sign = 1 if vz > 0 else -1 if vz < 0 else 0
+        with self._lock:
+            fail = self._jog_fail
+            self._jog_fail = None  # 只报一次：再按一次就重试
+        if fail and fail[0] == sign and time.monotonic() - fail[2] < _JOG_FAIL_REPORT_S:
+            return {**self.status(), "ok": False, "error": fail[1], "jog_failed": True}
         with self._lock:
             self._target_m = None
             self._jog_vz = vz
@@ -123,7 +162,7 @@ class LiftController:
     def step(self, delta_m: float) -> Dict[str, Any]:
         cur = self.current_height()
         if cur is None:
-            return {"ok": False, "error": "还没有立柱高度反馈", **self.status()}
+            return {**self.status(), "ok": False, "error": "还没有立柱高度反馈"}
         return self.goto(cur + float(delta_m))
 
     def stop(self) -> Dict[str, Any]:
@@ -136,9 +175,9 @@ class LiftController:
         try:
             code = self._agv.stop_height()
         except Exception as exc:
-            return {"ok": False, "error": f"{type(exc).__name__}: {exc}", **self.status()}
+            return {**self.status(), "ok": False, "error": f"{type(exc).__name__}: {exc}"}
         if code != 0:
-            return {"ok": False, "error": f"HeightAdjust(0) 返回 {code}", **self.status()}
+            return {**self.status(), "ok": False, "error": f"HeightAdjust(0) 返回 {code}"}
         return {"ok": True, **self.status()}
 
     def _ensure_thread(self) -> None:
@@ -189,8 +228,10 @@ class LiftController:
                         break
                     code = self._agv.height_adjust(jog)
                     if code != 0:
+                        msg = height_adjust_error(code, jog)
                         with self._lock:
-                            self._last_error = f"HeightAdjust 返回 {code}"
+                            self._last_error = msg
+                            self._jog_fail = (1 if jog > 0 else -1, msg, time.monotonic())
                             self._jog_vz = None
                         self._agv.stop_height()
                         break
@@ -213,7 +254,7 @@ class LiftController:
                 code = self._agv.height_adjust(vz)
                 if code != 0:
                     with self._lock:
-                        self._last_error = f"HeightAdjust 返回 {code}"
+                        self._last_error = height_adjust_error(code, vz)
                     self._agv.stop_height()
                     break
                 if arrive >= _ARRIVE_STABLE:

@@ -114,7 +114,7 @@
     </collision>
   </link>
   <joint name="LZ_ot_Joint" type="fixed">
-    <origin xyz="-0.000162639876214998 0 0.5275" rpy="0 0 0"/>
+    <origin xyz="-0.000162639876214998 0 0.4603" rpy="0 0 0"/>
     <parent link="AGV_link"/>
     <child link="LZ_ot_Link"/>
     <axis xyz="0 0 0"/>
@@ -146,7 +146,7 @@
     <parent link="LZ_ot_Link"/>
     <child link="LZ_mt_Link"/>
     <axis xyz="0 0 1"/>
-    <limit lower="0" upper="0.21" effort="500" velocity="0.05"/>
+    <limit lower="0" upper="0.2141" effort="500" velocity="0.05"/>
   </joint>
   <link name="LZ_it_Link">
     <inertial>
@@ -175,7 +175,7 @@
     <parent link="LZ_mt_Link"/>
     <child link="LZ_it_Link"/>
     <axis xyz="0 0 1"/>
-    <limit lower="0" upper="0.21" effort="500" velocity="0.05"/>
+    <limit lower="0" upper="0.2141" effort="500" velocity="0.05"/>
   </joint>
   <link name="Pitching_Link">
     <inertial>
@@ -330,10 +330,10 @@
     <child link="d435_link"/>
   </joint>
 
-  <!-- mid360：头部与 G1 同一套，照搬 G1 URDF 的 mid360_joint -->
+  <!-- mid360：头部与 G1 同一套，位置照搬 G1 URDF 的 mid360_joint，z 按实测降 28.8 mm（2026-11-19：TCP 点的水平桌面对照，雷达点云整体高 28.8 mm） -->
   <link name="mid360_link"></link>
   <joint name="mid360_joint" type="fixed">
-    <origin xyz="0.0002835 0.00003 0.428434" rpy="3.141592653589793 0.05112069379091391 0"/>
+    <origin xyz="0.0002835 0.00003 0.399634" rpy="3.141592653589793 0.05112069379091391 0"/>
     <parent link="torso_link"/>
     <child link="mid360_link"/>
   </joint>

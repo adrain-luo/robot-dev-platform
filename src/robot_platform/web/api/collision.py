@@ -31,6 +31,16 @@ class CollisionMixin:
     def _build_collision_guard(self) -> None:
         self._collision_guard = setup.build_guard(self.profile, self.settings.base_link,
                                                   self._collision_body_q, self._collision_tools)
+        if self._collision_guard is not None:
+            self._hook_external(self._collision_guard)
+
+    def _hook_external(self, g) -> None:
+        """外部避障：闸门从「外部障碍」取体素；按闸门的设置开 / 关后台采集。"""
+        obs = getattr(self, "obstacles", None)
+        if obs is None:
+            return
+        g.obstacles_fn = obs.gate_obstacles
+        obs.set_gate(g.external)
 
     def _collision_tools(self) -> tuple:
         """各手当前生效的 TCP（腕末端连杆系下的点）；没生效的手不给，末端就只有腕。"""
@@ -66,7 +76,12 @@ class CollisionMixin:
         core = getattr(self, "motion_core", None)
         attached = None if core is None else (core.collision_guard is g)
         arms_q = self._collision_arms_q() if (with_distance and g is not None) else None
-        return setup.guard_status(g, self.profile.name, arms_q, gate_attached=attached)
+        out = setup.guard_status(g, self.profile.name, arms_q, gate_attached=attached)
+        # 外部避障的采集状态（障碍来自网页进程里的感知；运控核心在另一个进程时，核心那边还拿不到这些障碍）
+        obs = getattr(self, "obstacles", None)
+        if obs is not None and g is not None:
+            out["external_state"] = obs.gate_status()
+        return out
 
     def collision_post(self, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
         remote = self._collision_remote()
@@ -75,4 +90,5 @@ class CollisionMixin:
                 return {"ok": False, "error": "只读模式不能改运控核心的碰撞检查设置",
                         "collision": self.collision_status()}
             return remote.collision(path, body)
-        return setup.guard_request(self.collision_guard(), path, body, self.collision_status)
+        return setup.guard_request(self.collision_guard(), path, body, self.collision_status,
+                                   on_config=self._hook_external)

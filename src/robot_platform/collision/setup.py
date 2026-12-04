@@ -14,8 +14,11 @@ from robot_platform.calib import lift as lift_calib
 
 
 def active_tools(profile) -> tuple:
-    """各手当前生效的 TCP（腕末端连杆系下的点）；没生效的手不给，末端就只有腕。"""
+    """各手当前生效的 TCP（腕末端连杆系下的点）；没生效的手不给，末端就只有腕。
+    TCP 记着末端模型（STL 选点）时带上模型的 ref：碰撞体按模型外形（切段的凸包 / 胶囊），
+    不再是法兰→TCP 一根胶囊（同事 11-30）。"""
     from robot_platform.calib import tcp as tcp_calib
+    from robot_platform.collision.tool_geom import model_ref_for
 
     out = []
     for arm, lay in profile.arms.items():
@@ -24,7 +27,8 @@ def active_tools(profile) -> tuple:
         if str(doc.get("arm") or "") != arm or tcp is None:
             continue
         link = str(doc.get("tip_link") or lay.tip_link)
-        out.append((link, tuple(float(v) for v in tcp)))
+        ref = model_ref_for(str(doc.get("tool_model") or ""))
+        out.append((link, tuple(float(v) for v in tcp), *([ref] if ref else [])))
     return tuple(out)
 
 
@@ -84,8 +88,10 @@ def guard_status(guard, profile_name: str, arms_q: Optional[Dict[str, Any]], *,
     return out
 
 
-def guard_request(guard, path: str, body: Dict[str, Any], status: Callable[[bool], Dict[str, Any]]) -> Dict[str, Any]:
-    """/api/collision/{status,config,geometry}。status(with_distance) 给出当前状态。"""
+def guard_request(guard, path: str, body: Dict[str, Any], status: Callable[[bool], Dict[str, Any]],
+                  on_config: Optional[Callable[[Any], None]] = None) -> Dict[str, Any]:
+    """/api/collision/{status,config,geometry}。status(with_distance) 给出当前状态。
+    on_config(guard)：改完设置后调（网页进程用它按外部避障的开关接上 / 断开障碍采集）。"""
     if path == "/api/collision/status":
         return {"ok": True, "collision": status(True)}
     if guard is None:
@@ -93,21 +99,25 @@ def guard_request(guard, path: str, body: Dict[str, Any], status: Callable[[bool
     if path == "/api/collision/config":
         try:
             margin = body.get("margin_mm")
-            switch = any(body.get(k) is not None for k in ("backend", "planner", "detour"))
+            switch = any(body.get(k) is not None for k in ("backend", "planner", "detour", "external"))
             guard.configure(
                 enabled=None if body.get("enabled") is None else bool(body.get("enabled")),
                 margin_m=None if margin in (None, "") else float(margin) / 1000.0,
                 detour=None if body.get("detour") is None else bool(body.get("detour")),
                 backend=None if body.get("backend") in (None, "") else str(body.get("backend")),
                 planner=None if body.get("planner") in (None, "") else str(body.get("planner")),
+                external=None if body.get("external") in (None, "") else str(body.get("external")),
             )
+            if on_config is not None:
+                on_config(guard)
         except (TypeError, ValueError) as exc:
             return {"ok": False, "error": str(exc), "collision": status(True)}
         st = status(True)
         if switch:
             msg = (f"避障：碰撞检测用{'coal' if guard.model.backend == 'coal' else '内置'}，"
                    f"绕行规划用{'OMPL' if guard.planner == 'ompl' else '内置 RRT'}，"
-                   f"{'直线会碰时自动绕行' if guard.detour else '只拦不绕'}")
+                   f"{'直线会碰时自动绕行' if guard.detour else '只拦不绕'}，"
+                   f"外部避障：{guard.config()['external_label']}")
         else:
             msg = (f"碰撞检查已开，余量 {guard.margin_m * 1000:.0f} mm" if guard.enabled
                    else "碰撞检查已关：手臂目标不再检查自碰撞")

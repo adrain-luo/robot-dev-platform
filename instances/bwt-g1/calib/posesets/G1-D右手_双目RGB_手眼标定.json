@@ -1,10 +1,10 @@
 {
-  "name": "左臂手眼标定_右",
+  "name": "G1-D右手_双目RGB_手眼标定",
   "arm": "right",
   "note": "由left臂「左臂手眼标定」关于 y=0 镜像。",
   "created": "2026-11-04T15:01:49",
   "mirrored_from": {
-    "name": "左臂手眼标定",
+    "name": "G1-D左手_双目RGB_手眼标定",
     "arm": "left"
   },
   "home_q": [

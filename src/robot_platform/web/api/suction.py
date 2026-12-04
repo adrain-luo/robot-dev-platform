@@ -89,6 +89,11 @@ class SuctionMixin:
                     return {"ok": False, "error": f"吸盘{'吸' if cmd == 'suck' else '释放'}失败：{out.get('error') or out}",
                             "suction": st}
                 msg = "吸盘已吸（真空开）" if cmd == "suck" else "吸盘已释放（吹气后全关）"
+                if cmd == "release":
+                    # 物体放掉了：吸后称重叠进前馈的那份要撤，不然手会往上顶
+                    payload = getattr(self, "payload", None)
+                    if payload is not None and payload.weigh_restore():
+                        msg += "；已撤销吸附物补偿"
                 return {"ok": True, "message": msg, "suction": st}
             return {"ok": False, "error": "没有这个吸盘接口"}
         except Exception as exc:  # noqa: BLE001

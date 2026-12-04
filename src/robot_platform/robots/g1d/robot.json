@@ -21,7 +21,7 @@
       "topic": "rt/utlidar/cloud_livox_mid360",
       "link": "mid360_link",
       "mount_rpy": [3.141592653589793, 0.0, 0.0],
-      "mount_note": "头部与 G1 相同，安装位置照搬 G1 的 mid360_joint，姿态只保留倒装（宇树转发的点云已补偿 URDF 的 2.93° 俯仰，同 G1）。"
+      "mount_note": "头部与 G1 相同，安装位置照搬 G1 的 mid360_joint（z 按实测降 28.8 mm），姿态只保留倒装（宇树转发的点云已补偿 URDF 的 2.93° 俯仰，同 G1）。"
     }
   },
   "torso_imu": {
@@ -109,8 +109,8 @@
   "lift": {
     "state_topic": "rt/hispeed_state",
     "urdf_joints": ["LZ_mt_Joint", "LZ_it_Joint"],
-    "stage_limit_m": 0.21,
-    "stroke_max_m": 0.42,
-    "height_zero_m": -0.1897
+    "stage_limit_m": 0.2141,
+    "stroke_max_m": 0.4282,
+    "height_zero_m": -0.2384
   }
 }

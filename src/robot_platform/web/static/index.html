@@ -61,25 +61,35 @@
       <span class="speed-head"><em>底盘转向</em><span><b id="chassis-yaw-val">11.5</b>°/s</span></span>
       <input id="chassis-yaw" type="range" min="1" max="34" step="0.5" value="11.5">
     </label>
-    <label class="field speed" id="lift-hold-speed-wrap" style="display:none" title="键盘长按 E / Q 时立柱升降的速度。松手即生效，正在按着也立刻生效">
+    <label class="field speed" id="lift-hold-speed-wrap" style="display:none" title="键盘长按 + / − 时立柱升降的速度。松手即生效，正在按着也立刻生效">
       <span class="speed-head"><em>立柱长按</em><span><b id="lift-hold-speed-val">20</b> mm/s</span></span>
       <input id="lift-hold-speed" type="range" min="5" max="76" step="1" value="20">
     </label>
   </div>
   <div class="dock-group dock-tail">
     <div id="engage-state" class="state"></div>
-    <label class="switch keys-switch" id="keys-on-wrap" style="display:none" title="勾上后在页面上：W/S 前后、A/D 转向（方向键也行），松键即停；按住 E 立柱一直升、按住 Q 一直降，松键即停；速度在底栏「立柱长按」滑条调；松键、断线 0.5 s 内自动停，到行程两端也停。光标在输入框里时不响应">
-      <input id="chassis-keys-on" type="checkbox"><span>键盘 <small><kbd>WASD</kbd> <kbd>E</kbd><kbd>Q</kbd></small></span>
+    <label class="switch keys-switch" id="keys-on-wrap" title="键盘控制开关。勾上后：Esc 急停、方向键底盘、+/− 立柱、左手 QWE/ASD 平移 + ZXCV/RF 旋转、右手 UIO/JKL 平移 + M,./ ;P 旋转（手臂要先接管）、T 匹配点云、Y 点云清除、H 雷达实时开关、B 碰撞体 + 传感器位置显示开关、N 外部障碍显示开关；按住 G 看键位表。松键即停，光标在输入框里时不响应">
+      <input id="chassis-keys-on" type="checkbox"><span><kbd>G</kbd></span>
     </label>
   </div>
 </nav>
+
+<!-- 键位表：键盘开着时按住 G 浮出，松手消失 -->
+<div id="keymap-overlay" class="keymap-overlay" hidden aria-hidden="true">
+  <div class="keymap-card">
+    <h3>键位（松开 G 关闭）</h3>
+    <div id="keymap-kbd" class="kb"></div>
+    <div id="keymap-legend" class="kb-legend"></div>
+    <p class="keymap-note">方向按躯干坐标（+X 前、+Y 左、+Z 上）；按住移动、松键即停；手臂键要先接管，没调用 TCP 的手按法兰末端走。速度在左侧「配置 → TCP 移动」和底栏滑条。</p>
+  </div>
+</div>
 
 <!-- 左书：感知 [页|签] -->
 <section class="book book-left" data-book="left">
   <div class="pages">
     <div class="page" data-page="vision">
       <div class="page-sheet">
-        <div class="page-head"><strong>感知</strong><span>4 张卡片</span></div>
+        <div class="page-head"><strong>感知</strong><span>6 张卡片</span></div>
         <div class="page-cards">
           <article class="float" id="panel-cam">
             <button type="button" class="float-toggle">双目</button>
@@ -219,12 +229,108 @@
               <p class="note" id="lidar-note">未显示</p>
             </div>
           </article>
+          <article class="float" id="panel-obstacles">
+            <button type="button" class="float-toggle">外部障碍 <span id="obs-lock-badge" class="aside"></span></button>
+            <div class="float-body">
+              <p class="note">把雷达和相机的点云合成躯干系里的体素障碍（去掉机器人本体，可选去地面），在「配置 → 避障」里勾了外部避障，就参与手臂的碰撞拦截和绕行（避障要的来源不管这里勾没勾都会采）。参数改了就存进实例，重启照用；锁定后不能改。</p>
+              <div class="checks">
+                <label class="switch" title="Mid360：看得广，但近处被本体挡住；叠最近几帧（单帧稀疏）">
+                  <input id="obs-src-lidar" type="checkbox" checked><span>雷达（Mid360）</span>
+                </label>
+                <label class="switch" title="头部相机（双目 / RGB-D）：近处密，只看前方；用手眼外参换到躯干系">
+                  <input id="obs-src-camera" type="checkbox" checked><span>相机</span>
+                </label>
+                <label class="switch" title="在中央三维里画体素：绿 = 雷达、蓝 = 相机、橙 = 两者都看到；虚线框是工作空间">
+                  <input id="obs-show" type="checkbox" checked><span>三维显示</span>
+                </label>
+              </div>
+              <div class="fields">
+                <label class="field grow">体素
+                  <select id="obs-voxel">
+                    <option value="10" selected>10 mm</option>
+                    <option value="20">20 mm</option>
+                    <option value="30">30 mm</option>
+                    <option value="50">50 mm</option>
+                  </select>
+                </label>
+                <label class="field grow" title="雷达点离机器人碰撞模型（含末端工具）这么近就当本体去掉">雷达去本体 mm
+                  <input id="obs-self" type="number" min="0" max="200" step="5" value="30">
+                </label>
+                <label class="field grow" title="双目点离机器人碰撞模型（含末端工具）这么近就当本体去掉；双目深度误差大，手臂周围一圈飞点，要放宽">双目去本体 mm
+                  <input id="obs-self-cam" type="number" min="0" max="200" step="5" value="100">
+                </label>
+                <label class="field grow" title="离雷达拟合的地面这么高以下的点当地面去掉；0 = 不去地面（工作空间下沿离地面还远时用不着）">离地 mm
+                  <input id="obs-ground" type="number" min="0" max="150" step="5" value="0">
+                </label>
+              </div>
+              <div class="fields">
+                <label class="field grow" title="一格点数不到这么多当噪点">每格最少点
+                  <input id="obs-minpts" type="number" min="1" max="50" step="1" value="2">
+                </label>
+                <label class="field grow" title="连在一起（共面 / 共棱 / 共角）不超过这么多格的一小团当噪点去掉；0 = 不去。太大会把细小的真实物体也去掉">去小团 ≤ 格
+                  <input id="obs-cluster" type="number" min="0" max="50" step="1" value="5">
+                </label>
+                <label class="field grow" title="雷达叠最近这么多秒的帧">雷达叠帧 s
+                  <input id="obs-window" type="number" min="0.1" max="5" step="0.1" value="1">
+                </label>
+                <label class="field grow" title="相机每隔这么久取一帧点云（立体匹配比较占 CPU）">相机间隔 s
+                  <input id="obs-period" type="number" min="0.3" max="10" step="0.1" value="1">
+                </label>
+                <label class="field grow" title="离雷达这么近的点不要：头顶雷达近处扫到的多是机器人自己（头壳、后背）">雷达近距 mm
+                  <input id="obs-lidar-min" type="number" min="150" max="1000" step="10" value="250">
+                </label>
+              </div>
+              <section class="subfold">
+                <button type="button" class="subfold-toggle">工作空间（躯干系，m）</button>
+                <div class="subfold-body">
+                  <div class="fields">
+                    <label class="field grow">x 后<input id="obs-x0" type="number" step="0.05"></label>
+                    <label class="field grow">x 前<input id="obs-x1" type="number" step="0.05"></label>
+                  </div>
+                  <div class="fields">
+                    <label class="field grow">y 右<input id="obs-y0" type="number" step="0.05"></label>
+                    <label class="field grow">y 左<input id="obs-y1" type="number" step="0.05"></label>
+                  </div>
+                  <div class="fields">
+                    <label class="field grow">z 下<input id="obs-z0" type="number" step="0.05"></label>
+                    <label class="field grow">z 上<input id="obs-z1" type="number" step="0.05"></label>
+                  </div>
+                  <p class="note">只在这个盒子里建障碍；默认前 0.8 m、后 0.5 m、左右各 0.6 m、躯干上下各 0.5 m。</p>
+                </div>
+              </section>
+              <div class="cmds">
+                <button id="btn-obs-live" type="button" class="primary">开始</button>
+                <button id="btn-obs-clear" type="button">清除</button>
+                <button id="btn-obs-lock" type="button" title="锁定后参数不能改（开始 / 停止 / 清除照常）；锁定状态存进实例，重启后还在">锁定参数</button>
+              </div>
+              <p class="note" id="obs-sources" style="white-space:pre-line">未开始</p>
+              <p class="note" id="obs-note" style="white-space:pre-line"></p>
+            </div>
+          </article>
+          <article class="float" id="panel-collision">
+            <button type="button" class="float-toggle">碰撞检查 <span id="col-badge" class="aside"></span></button>
+            <div class="float-body">
+              <p class="note">给手臂下目标前，先沿关节直线把整段路径查一遍：会撞到自己（躯干、头、立柱、底盘、另一只手）或贴得比余量还近，就不执行并提示是哪两处。机器人用由 STL 拟合的球 / 胶囊体近似，偏保守约 1–2 cm；末端是法兰到生效 TCP 的胶囊体。「到位」类目标直线会碰时自动绕行。碰撞检测后端、绕行规划器、绕行开关，以及外部避障（把「外部障碍」的体素也算进来）都在「配置 → 避障」里勾。</p>
+              <p class="note" id="col-now">碰撞检查 —</p>
+              <p class="note" id="col-last"></p>
+              <label class="switch" title="关掉后手臂目标不再检查自碰撞（谨慎）">
+                <input id="col-on" type="checkbox" checked><span>启用碰撞检查</span>
+              </label>
+              <label class="field speed" title="两处表面至少要留的间距。模型本身已偏保守，一般 0–10 mm。勾了「三维显示碰撞体」时，碰撞体按它的一半加厚显示">
+                <span>安全余量 <b id="col-margin-val">5</b> mm</span>
+                <input id="col-margin" type="range" min="0" max="30" step="1" value="5">
+              </label>
+              <label class="switch" title="在三维里画出碰撞体（半透明蓝），按余量的一半加厚：两块碰到一起就是间距到了余量。比余量近的、刚被拦的标红">
+                <input id="col-show" type="checkbox"><span>三维显示碰撞体</span>
+              </label>
+            </div>
+          </article>
         </div>
       </div>
     </div>
     <div class="page" data-page="config">
       <div class="page-sheet">
-        <div class="page-head"><strong>配置</strong><span>5 张卡片</span></div>
+        <div class="page-head"><strong>配置</strong><span>6 张卡片</span></div>
         <div class="page-cards">
           <article class="float" id="panel-config">
             <button type="button" class="float-toggle">当前配置 <span id="cfg-lock-badge" class="aside"></span></button>
@@ -288,6 +394,30 @@
               </div>
             </div>
           </article>
+          <article class="float" id="panel-config-tcpmove">
+            <button type="button" class="float-toggle">TCP 移动 <span class="aside">不上锁</span></button>
+            <div class="float-body">
+              <p class="note">「TCP 控制」按住移动和键盘控制手臂时用的速度；末端限速约束这只手所有运动（到位、滑条、点动、任务）。都不上锁，随时可改。</p>
+              <div class="fields">
+                <label class="field" title="按住按钮 / 按住键盘时 TCP 平移速度；还受下面这只手的末端限速约束">按住平移 mm/s
+                  <input id="tcp-hold-mms" type="number" min="0.5" max="100" step="0.5" value="20">
+                </label>
+                <label class="field" title="按住按钮 / 按住键盘时绕躯干轴旋转的角速度">按住旋转 °/s
+                  <input id="tcp-hold-degs" type="number" min="0.5" max="30" step="0.5" value="5">
+                </label>
+              </div>
+              <div class="fields">
+                <label class="field" title="限制左手末端（有生效 TCP 用 TCP 点，没有用法兰）的平移速度。0 或空 = 不限，只受底栏手臂限速">左手末端限速 mm/s
+                  <input id="cfg-tcpv-left" type="number" min="0" max="500" step="1" placeholder="不限">
+                </label>
+                <button id="btn-cfg-tcpv-left" type="button">应用</button>
+                <label class="field" title="限制右手末端（有生效 TCP 用 TCP 点，没有用法兰）的平移速度。0 或空 = 不限，只受底栏手臂限速">右手末端限速 mm/s
+                  <input id="cfg-tcpv-right" type="number" min="0" max="500" step="1" placeholder="不限">
+                </label>
+                <button id="btn-cfg-tcpv-right" type="button">应用</button>
+              </div>
+            </div>
+          </article>
           <article class="float" id="panel-config-ik">
             <button type="button" class="float-toggle">IK 策略 <span class="aside">不上锁</span></button>
             <div class="float-body">
@@ -307,18 +437,25 @@
           <article class="float" id="panel-config-collision">
             <button type="button" class="float-toggle">避障 <span class="aside">不上锁</span></button>
             <div class="float-body">
-              <div class="fields">
-                <label class="field grow" title="碰撞检查和绕行规划都用它算距离">碰撞检测
-                  <select id="cfg-col-backend"></select>
-                </label>
-                <label class="field grow" title="直线会碰时找绕行路线">绕行规划
-                  <select id="cfg-col-planner"></select>
-                </label>
-                <button id="btn-cfg-col" type="button">应用避障</button>
+              <p class="note">勾选即应用。</p>
+              <div class="field" title="碰撞检查和绕行规划都用它算距离">碰撞检测
+                <div class="checks" id="cfg-col-backend" role="radiogroup" aria-label="碰撞检测"></div>
               </div>
-              <label class="switch" title="「单姿态到位」「走到目标」这类单次目标：直线会碰时自动找一条绕开的折线，按中间点走过去；关掉就只拦不绕">
-                <input id="cfg-col-detour" type="checkbox" checked><span>直线会碰时自动绕行</span>
-              </label>
+              <div class="field" title="直线会碰时找绕行路线">绕行规划
+                <div class="checks" id="cfg-col-planner" role="radiogroup" aria-label="绕行规划"></div>
+              </div>
+              <div class="field" title="把感知「外部障碍」的体素当障碍一起查（每格当一个球）；都不勾 = 无外部避障。勾了以后会一直在后台采集；数据没跟上时手臂目标一律拦下">外部避障（都不勾 = 无）
+                <div class="checks">
+                  <label class="switch"><input id="cfg-col-ext-lidar" type="checkbox"><span>雷达</span></label>
+                  <label class="switch"><input id="cfg-col-ext-camera" type="checkbox"><span>相机</span></label>
+                </div>
+              </div>
+              <div class="checks">
+                <label class="switch" title="「单姿态到位」这类单次目标（关节滑条只查不绕）：直线会碰时自动找一条绕开的折线，按中间点走过去；关掉就只拦不绕">
+                  <input id="cfg-col-detour" type="checkbox" checked><span>直线会碰时自动绕行</span>
+                </label>
+              </div>
+              <p class="note" id="cfg-col-ext-note"></p>
               <p class="note" id="cfg-col-note">碰撞检测：—</p>
             </div>
           </article>
@@ -328,10 +465,10 @@
   </div>
   <nav class="bookmarks" aria-label="左侧书签">
     <button type="button" class="bookmark" data-page="vision" aria-pressed="false">
-      感知<span class="count">4</span>
+      感知<span class="count">6</span>
     </button>
     <button type="button" class="bookmark" data-page="config" aria-pressed="false">
-      配置<span class="count">5</span>
+      配置<span class="count">6</span>
     </button>
   </nav>
 </section>
@@ -343,7 +480,7 @@
       标定<span class="count">6</span>
     </button>
     <button type="button" class="bookmark" data-page="control" aria-pressed="false">
-      控制<span class="count">7</span>
+      控制<span class="count">6</span>
     </button>
     <button type="button" class="bookmark" data-page="workflow" aria-pressed="false">
       工作流<span class="count">2</span>
@@ -603,7 +740,7 @@
               <section class="subfold">
                 <button type="button" class="subfold-toggle">修正</button>
                 <div class="subfold-body">
-                  <p class="note">偏置在腕坐标系（*_wrist_yaw_link）里：X 沿手指朝外，Y、Z 见三维模型。可以先以腕末端中心新建一个（偏置 0），再按量出的距离沿三轴平移；橙点是修改中的位置。</p>
+                  <p class="note">偏置在腕坐标系（*_wrist_yaw_link）里：X 沿手指朝外，Y、Z 见三维模型。可以先以腕末端中心新建一个（偏置 0），再按量出的距离沿三轴平移。ΔX/ΔY/ΔZ 一填三维里就看得到：灰点是原偏置，橙点是修改后，橙点上画着腕系 +X（红）/+Y（绿）/+Z（蓝），正数就往箭头方向挪；「平移」把框里的量加上并清零，可以分几步挪；保存的就是橙点。</p>
                   <div class="fields">
                     <label class="field">手
                       <select id="tcp-new-arm">
@@ -648,6 +785,118 @@
                   </div>
                 </div>
               </section>
+              <section class="subfold">
+                <button type="button" class="subfold-toggle">STL 导入与标称 TCP</button>
+                <div class="subfold-body">
+                  <p class="note">导入末端模型（STL，或 SolidWorks 导出的 URDF 包 .zip），挂到腕末端法兰（*_wrist_yaw_link）上；调好安装位置后，在三维里点模型选出 TCP 点，存成一个 TCP（来源「STL 选点」，是设计尺寸的标称值），之后照常在「管理」里应用、在「修正」里微调。应用的 TCP 记着末端模型时，三维里一直挂着这个模型。</p>
+                  <label class="field grow">末端模型
+                    <select id="tm-select"></select>
+                  </label>
+                  <p class="note" id="tm-info">还没有末端模型</p>
+                  <label class="field grow">导入文件（.stl / .zip）
+                    <input id="tm-file" type="file" accept=".stl,.STL,.zip">
+                  </label>
+                  <div class="fields">
+                    <label class="field">手
+                      <select id="tm-arm">
+                        <option value="right">右手</option>
+                        <option value="left">左手</option>
+                      </select>
+                    </label>
+                    <label class="field">STL 单位
+                      <select id="tm-unit">
+                        <option value="mm">毫米</option>
+                        <option value="cm">厘米</option>
+                        <option value="m">米</option>
+                      </select>
+                    </label>
+                    <label class="field grow">模型名
+                      <input id="tm-name" placeholder="默认取文件名" maxlength="48">
+                    </label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-upload" type="button">导入</button>
+                    <button id="btn-tm-delete" class="danger" type="button">删除模型</button>
+                  </div>
+                  <p class="note"><strong>安装位置</strong>（腕系 X 沿手指朝外）：① 选模型里哪根轴朝外（工具伸出的方向）；② 「绕朝外轴转」让工具绕自己伸出的方向转到和实物一致（常见 0 / 90 / 180 / −90）；③ 装歪了才用两个「微倾」；④ 平移是模型原点在腕系里的位置。改了就在三维里实时看，满意再保存。URDF 包按米导入，单位不用选。</p>
+                  <div class="fields">
+                    <label class="field">朝外轴
+                      <select id="tm-axis">
+                        <option value="+X">模型 +X</option>
+                        <option value="-X">模型 −X</option>
+                        <option value="+Y">模型 +Y</option>
+                        <option value="-Y">模型 −Y</option>
+                        <option value="+Z">模型 +Z</option>
+                        <option value="-Z">模型 −Z</option>
+                      </select>
+                    </label>
+                    <label class="field">绕朝外轴转 °<input id="tm-spin" type="number" step="5" value="0"></label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-spin-90" type="button">再转 90°</button>
+                  </div>
+                  <div class="fields">
+                    <label class="field">微倾（绕腕 Y）°<input id="tm-ty" type="number" step="0.5" value="0"></label>
+                    <label class="field">微倾（绕腕 Z）°<input id="tm-tz" type="number" step="0.5" value="0"></label>
+                  </div>
+                  <div class="fields">
+                    <label class="field">平移 X mm<input id="tm-mx" type="number" step="0.5" value="0"></label>
+                    <label class="field">Y mm<input id="tm-my" type="number" step="0.5" value="0"></label>
+                    <label class="field">Z mm<input id="tm-mz" type="number" step="0.5" value="0"></label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-preset-0" type="button">清零</button>
+                    <button id="btn-tm-mount-save" class="primary" type="button">保存安装位置</button>
+                  </div>
+                  <p class="note"><strong>选 TCP 点</strong>：点「开始选点」后左键不再转画布（滚轮缩放、右键平移照常），左键单击模型记一个点；再点一次按钮结束。吸盘口 / 管口用「三点定圆心」（在圆边上点三下），两个爪尖之间用「两点取中点」。</p>
+                  <div class="fields">
+                    <label class="field">方式
+                      <select id="tm-pick-mode">
+                        <option value="single">单点</option>
+                        <option value="mid">两点取中点</option>
+                        <option value="circle">三点定圆心</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-pick" type="button">开始选点</button>
+                    <button id="btn-tm-pick-clear" type="button">清点</button>
+                  </div>
+                  <p class="note" id="tm-pick-now">还没选点</p>
+                  <div class="fields">
+                    <label class="field grow">TCP 名
+                      <input id="tm-tcp-name" placeholder="例如 吸盘中心_标称" maxlength="48">
+                    </label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-tcp-save" class="primary" type="button">保存为 TCP</button>
+                  </div>
+                  <p class="note"><strong>补碰撞方块</strong>：模型里没画的部分（例如吸盘）在碰撞检查里是空的。选一个用这个模型的 TCP，点「补方块」：从模型朝 TCP 的那一面（取那一面的外接矩形）一直补到 TCP 的深度。方块存在末端模型里、跟着 STL 和安装位置走，碰撞检查和外部障碍去本体都算它；同一个 TCP 再补一次会替换。</p>
+                  <div class="fields">
+                    <label class="field grow">按哪个 TCP 的深度
+                      <select id="tm-box-tcp"></select>
+                    </label>
+                    <label class="field">方块名
+                      <input id="tm-box-name" value="吸盘" maxlength="24">
+                    </label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-box-add" type="button">补方块</button>
+                    <button id="btn-tm-box-clear" type="button">清掉补的方块</button>
+                  </div>
+                  <p class="note" id="tm-box-info">还没有补的方块</p>
+                  <p class="note">改尺寸：长、宽是底面两条边，伸出是从模型那面往外多长（到 TCP 深度就是补方块算出来的值）。贴着模型的那一面不动；改了在三维里实时看（青色方块），满意再保存。想回到按 TCP 算的尺寸，再点一次「补方块」。</p>
+                  <div class="fields">
+                    <label class="field">长 mm<input id="tm-box-l" type="number" step="1" min="1" max="500"></label>
+                    <label class="field">宽 mm<input id="tm-box-w" type="number" step="1" min="1" max="500"></label>
+                    <label class="field">伸出 mm<input id="tm-box-e" type="number" step="1" min="1" max="500"></label>
+                  </div>
+                  <div class="cmds">
+                    <button id="btn-tm-box-save" class="primary" type="button">保存方块尺寸</button>
+                    <button id="btn-tm-box-reset" type="button">撤回没保存的</button>
+                  </div>
+                </div>
+              </section>
             </div>
           </article>
 
@@ -685,7 +934,7 @@
 
     <div class="page" data-page="control">
       <div class="page-sheet">
-        <div class="page-head"><strong>控制</strong><span>9 张卡片</span></div>
+        <div class="page-head"><strong>控制</strong><span>8 张卡片</span></div>
         <div class="page-cards">
 
           <article class="float" id="panel-joints">
@@ -792,7 +1041,7 @@
                       <button type="button" class="chassis-hold" data-x="-1" data-yaw="0">后退</button>
                     </div>
                   </div>
-                  <p class="note">键盘遥控开关在底栏最右：W/S 前后、A/D 转向（方向键也行），按住 E/Q 立柱一直升/降，松键即停，速度在底栏「立柱长按」滑条调。</p>
+                  <p class="note">键盘开关在底栏最右（<kbd>G</kbd>）：↑/↓ 前后、←/→ 转向，按住 +/− 立柱一直升/降，松键即停，速度在底栏「立柱长按」滑条调。打开后按住 G 看全部键位。</p>
                 </div>
               </section>
             </div>
@@ -857,9 +1106,13 @@
             <button type="button" class="float-toggle">TCP 控制</button>
             <div class="float-body">
               <div class="arm-pick-row"><span>手</span><span class="arm-pick" data-pick="jog"></span></div>
-              <p class="note">点动<strong>所选那只手已调用的 TCP</strong>（画布红点）。方向按<strong>躯干坐标</strong>：+X 前、+Y 左、+Z 上。平移时姿态不动；旋转时红点不动、绕躯干轴转。到不了会报错。</p>
+              <p class="note">点动<strong>所选那只手已调用的 TCP</strong>（画布红点）；没调用 TCP 就按<strong>法兰末端</strong>。方向按<strong>躯干坐标</strong>：+X 前、+Y 左、+Z 上。平移时姿态不动；旋转时红点不动、绕躯干轴转。到不了会报错。</p>
               <p class="note" id="tcp-jog-now">TCP —</p>
-              <div class="fields">
+              <div class="seg tcp-jog-mode" role="radiogroup" aria-label="TCP 控制方式">
+                <label title="点一下按步长走一步"><input type="radio" name="tcp-jog-mode" value="step" checked><span>步进</span></label>
+                <label title="按住按钮持续移动，松手停（像底盘）"><input type="radio" name="tcp-jog-mode" value="hold"><span>按住移动</span></label>
+              </div>
+              <div class="fields" id="tcp-step-fields">
                 <label class="field">平移步长 mm
                   <input id="tcp-jog-step-mm" type="number" min="0.5" max="50" step="0.5" value="5">
                 </label>
@@ -912,22 +1165,29 @@
             </div>
           </article>
 
-          <article class="float" id="panel-collision">
-            <button type="button" class="float-toggle">碰撞检查 <span id="col-badge" class="aside"></span></button>
+          <article class="float" id="panel-weigh">
+            <button type="button" class="float-toggle">吸后称重 <span id="weigh-badge" class="aside"></span></button>
             <div class="float-body">
-              <p class="note">给手臂下目标前，先沿关节直线把整段路径查一遍：会撞到自己（躯干、头、立柱、底盘、另一只手）或贴得比余量还近，就不执行并提示是哪两处。机器人用由 STL 拟合的球 / 胶囊体近似，偏保守约 1–2 cm；末端是法兰到生效 TCP 的胶囊体。「到位」类目标直线会碰时自动绕行（「配置」里可关、可换碰撞检测后端和规划器）。只管自碰撞，不看外部物体。</p>
-              <p class="note" id="col-now">碰撞检查 —</p>
-              <p class="note" id="col-last"></p>
-              <label class="switch" title="关掉后手臂目标不再检查自碰撞（谨慎）">
-                <input id="col-on" type="checkbox" checked><span>启用碰撞检查</span>
-              </label>
-              <label class="field speed" title="两处表面至少要留的间距。模型本身已偏保守，一般 0–10 mm。勾了「三维显示碰撞体」时，碰撞体按它的一半加厚显示">
-                <span>安全余量 <b id="col-margin-val">5</b> mm</span>
-                <input id="col-margin" type="range" min="0" max="30" step="1" value="5">
-              </label>
-              <label class="switch" title="在三维里画出碰撞体（半透明蓝），按余量的一半加厚：两块碰到一起就是间距到了余量。比余量近的、刚被拦的标红">
-                <input id="col-show" type="checkbox"><span>三维显示碰撞体</span>
-              </label>
+              <div class="arm-pick-row"><span>手</span><span class="arm-pick" data-pick="weigh"></span></div>
+              <p class="note">手停稳时用关节保持力矩估吸住物体的质量（质心按这只手当前 TCP 点），不走点，零点几秒。吸盘没有真空度反馈，靠这个判断吸没吸上、是不是吸了两个。<strong>去皮</strong>：空手时在同一姿态点一次，之后在它 2° 以内称会更准（抵掉模型偏差）。<strong>称重并补偿</strong>把物体重量叠进重力前馈，手会往上抬回几毫米、消掉下沉；吸盘释放、接管或释放手臂时自动撤销。</p>
+              <div class="fields">
+                <label class="field">期望质量 kg
+                  <input id="weigh-expected" type="number" step="0.01" min="0" placeholder="可空">
+                </label>
+                <label class="field">空吸阈值 kg
+                  <input id="weigh-empty" type="number" step="0.01" min="0" value="0.05">
+                </label>
+              </div>
+              <p class="weigh-mass" id="weigh-mass">— kg</p>
+              <p class="note" id="weigh-now">还没称</p>
+              <p class="note" id="weigh-detail"></p>
+              <div class="cmds">
+                <button id="btn-weigh-tare" type="button">去皮</button>
+                <button id="btn-weigh-measure" class="primary" type="button">称重</button>
+                <button id="btn-weigh-comp" type="button">称重并补偿</button>
+                <button id="btn-weigh-uncomp" type="button">撤销补偿</button>
+                <button id="btn-weigh-clear-tare" type="button">清除去皮</button>
+              </div>
             </div>
           </article>
 
@@ -991,9 +1251,16 @@
           <article class="float" id="panel-wf-detect-goto">
             <button type="button" class="float-toggle">识别-末端到位 <span id="wf-dg-phase" class="aside">待开始</span></button>
             <div class="float-body">
-              <p class="note">① 调用并锁定工作姿态 → ② 点位获取→校准→中心（浅蓝临时点）→ ③ 偏置+提升 碰点 → ④ 仅偏置 碰点。阶段钮：开始 / 下一步 / 完成后点「完成」复位；「自动继续」从当前进度接着跑，上一轮跑完后再点就从 ① 开始新一轮；「停止」在进行中急停并复位，或在已跑过步骤、不想继续时直接复位。</p>
+              <p class="note">⓪ 走到起手点位（单姿态，可不选）→ ① 调用并锁定工作姿态 → ② 点位获取→校准→中心（浅蓝临时点）→ ③ 经提升点碰点（先到「偏置 + 提升」，不停直接下到「仅偏置」碰到物体；下去那段只查自碰撞、不看外部障碍）→ ④ 吸 + 回提升点（可不勾：吸盘吸、等几秒，再回提升点，同样不看外部障碍）。阶段钮：开始 / 下一步 / 完成后点「完成」复位；「自动继续」从当前进度接着跑，上一轮跑完后再点就从 ⓪ 开始新一轮；「停止」在进行中急停并复位，或在已跑过步骤、不想继续时直接复位。</p>
+              <label class="field grow">起手点位（单姿态，先走到这里再调工作姿态）
+                <select id="wf-dg-start"></select>
+              </label>
               <label class="field grow">工作姿态（必选）
                 <select id="wf-dg-wp"></select>
+              </label>
+              <label class="switch">
+                <input id="wf-dg-overlap" type="checkbox" checked>
+                <span>② 识别和 ① 工作姿态同时跑（① 只转腕、TCP 不挪，不挡相机时可省 1 秒多）</span>
               </label>
               <label class="field grow">识别参数（可选）
                 <input id="wf-dg-params" type="text" spellcheck="false" placeholder="例如 label=43010159" maxlength="512">
@@ -1015,15 +1282,43 @@
               </div>
               <label class="switch">
                 <input id="wf-dg-refine" type="checkbox" checked>
-                <span>启用误差补偿（第三、四步共用）</span>
+                <span>碰点做误差补偿（提升点只是经过，不补偿）</span>
               </label>
-              <p class="note" id="wf-dg-aim-note">第三步瞄准 = 中心 + 偏置 + 提升；第四步 = 中心 + 偏置</p>
+              <label class="switch">
+                <input id="wf-dg-retreat" type="checkbox" checked>
+                <span>④ 碰点后回提升点</span>
+              </label>
+              <div class="fields">
+                <label class="switch">
+                  <input id="wf-dg-suck" type="checkbox" checked>
+                  <span>回之前吸盘吸</span>
+                </label>
+                <label class="field">吸几秒后回
+                  <input id="wf-dg-suck-s" type="number" min="0" max="30" step="0.5" value="1">
+                </label>
+              </div>
+              <div class="fields">
+                <label class="switch">
+                  <input id="wf-dg-weigh" type="checkbox" checked>
+                  <span>④ 回提升点后称重（判空吸 / 双吸，参数用「吸后称重」卡片的）</span>
+                </label>
+                <label class="switch">
+                  <input id="wf-dg-weigh-comp" type="checkbox" checked>
+                  <span>并补偿下沉</span>
+                </label>
+              </div>
+              <p class="note" id="wf-dg-aim-note">③ 先经提升点（中心 + 偏置 + 提升），不停直接去碰点（中心 + 偏置）</p>
+              <label class="switch">
+                <input id="wf-dg-report" type="checkbox">
+                <span>记录本次报告（跑的时候只记各步各小段的耗时和误差，跑完出图表并保存）</span>
+              </label>
               <div class="cmds">
                 <button id="btn-wf-dg-step" class="primary" type="button">开始</button>
                 <button id="btn-wf-dg-all" type="button">自动继续</button>
                 <button id="btn-wf-dg-stop" class="danger" type="button" disabled>停止</button>
               </div>
               <p class="note" id="wf-dg-note">还没跑过</p>
+              <div class="note" id="wf-dg-report-list"></div>
             </div>
           </article>
 

@@ -112,3 +112,56 @@ def test_jog_and_goto_with_free_work_pose(mock_server):
     assert code == 200 and d["ok"] and d["work_pose_locked"] is False, d
     assert c.post("/api/work-pose/list", {"tcp_name": "平转法兰"})[1]["locked"] is False
     c.post("/api/release")
+
+
+def test_free_pose_rotates_to_clear_external_obstacle(arm):
+    """可平转姿态：目标处压到外部障碍时绕竖直轴转着找不撞的逆解；全锁的不转。"""
+    from types import SimpleNamespace
+
+    from robot_platform.web.api.work_pose import WorkPoseMixin
+
+    model, q0, tcp, c, R = arm
+    target = c + [0.02, 0.0, 0.0]
+
+    def wrist_yaw_deg(q):
+        _t, Rq = model.fk(q)
+        x = Rq[:, 0]
+        return math.degrees(math.atan2(x[1], x[0]))
+
+    yaw0 = wrist_yaw_deg(q0)
+
+    class Guard:
+        enabled = True
+        margin_m = 0.0
+
+        def pose_external_clearance(self, arm_, q, others=None):
+            # 假障碍：手腕绕竖直轴转不到 40° 以上就算压到
+            dy = (wrist_yaw_deg(q) - yaw0 + 180) % 360 - 180
+            return {"distance_m": 0.01 if abs(dy) >= 40 else -0.008, "pair_text": "右手腕 / 末端 ↔ 外部障碍"}
+
+        def pose_clearance(self, arm_, q, others=None):
+            return {"distance_m": 1.0, "pair_text": ""}
+
+    guard = Guard()
+    # 网页经运控核心取另一只手的指令角，碰撞闸门用网页进程自己的那份（safety/integration 的接口）
+    core = SimpleNamespace(arm_names=["right"], arm_view_status=lambda n: {"cmd_rad": q0})
+
+    class App(WorkPoseMixin):
+        def __init__(self, free):
+            self.motion_core = core
+            self.collision_guard = lambda: guard
+            self.work_pose = SimpleNamespace(ik_mode="robust", q_saved=None, q_seed=None, free=free, locked=True)
+
+        def gravity_up(self):
+            return UP
+
+    app = App("gravity_z")
+    q, miss, ori, note = app._solve_tcp_motion_free("right", model, q0, tcp, target, R, external=True)
+    assert miss < 3.0 and "转了" in note and "避开" in note
+    assert abs((wrist_yaw_deg(q) - yaw0 + 180) % 360 - 180) >= 40
+    # 不查外部障碍时不转
+    q1, *_rest, note1 = app._solve_tcp_motion_free("right", model, q0, tcp, target, R)
+    assert note1 == "" and abs((wrist_yaw_deg(q1) - yaw0 + 180) % 360 - 180) < 40
+    # 全锁的姿态：不转，只说明
+    q2, *_rest, note2 = App("")._solve_tcp_motion_free("right", model, q0, tcp, target, R, external=True)
+    assert "全锁" in note2

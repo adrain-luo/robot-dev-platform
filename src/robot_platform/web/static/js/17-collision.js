@@ -1,6 +1,6 @@
-// 17-collision.js —— 控制页「碰撞检查」：开关、安全余量、当前最近的两处、上次拦截；三维里画碰撞体
+// 17-collision.js —— 感知页「碰撞检查」：开关、安全余量、当前最近的两处、上次拦截；三维里画碰撞体
 
-const colUi = { st: null, geomShown: false, marginDirty: false, cfgDirty: false };
+const colUi = { st: null, geomShown: false, marginDirty: false, cfgBusy: false };
 
 // 绕行规划结果的一句话（到位提示、卡片里共用）
 function collisionPlanText(p) {
@@ -10,37 +10,74 @@ function collisionPlanText(p) {
   return p.planner ? `${s}（${p.backend === "coal" ? "coal" : "内置"} + ${p.planner === "ompl" ? "OMPL" : "内置 RRT"}）` : s;
 }
 
-// 「配置」里的碰撞检测后端 / 绕行规划器 / 绕行开关
-function colFillSelect(sel, items, cur) {
-  if (!sel || !items) return;
+// 「配置」里的碰撞检测后端 / 绕行规划器（单选，点了就应用）、外部避障来源、绕行开关
+function colFillRadios(box, field, items, cur) {
+  if (!box || !items) return;
   const key = JSON.stringify(items);
-  if (sel.dataset.key !== key) {
-    sel.innerHTML = "";
+  if (box.dataset.key !== key) {
+    box.innerHTML = "";
     for (const it of items) {
-      const o = document.createElement("option");
-      o.value = it.id;
-      o.textContent = it.available ? it.label : `${it.label}（本机没装）`;
-      o.disabled = !it.available;
-      sel.appendChild(o);
+      const lab = document.createElement("label");
+      lab.className = "switch";
+      const inp = document.createElement("input");
+      inp.type = "radio";
+      inp.name = box.id;
+      inp.value = it.id;
+      inp.disabled = !it.available;
+      inp.addEventListener("change", () => { if (inp.checked) collisionApplyCfg({ [field]: it.id }); });
+      const span = document.createElement("span");
+      // 选项上只写名字（括号前），完整说明放悬停提示
+      const short = String(it.label).split("（")[0].trim() || it.id;
+      span.textContent = it.available ? short : `${short}（本机没装）`;
+      lab.title = it.label;
+      lab.append(inp, span);
+      box.appendChild(lab);
     }
-    sel.dataset.key = key;
+    box.dataset.key = key;
   }
-  if (!colUi.cfgDirty && document.activeElement !== sel) sel.value = cur;
+  if (colUi.cfgBusy) return;
+  for (const inp of box.querySelectorAll("input")) inp.checked = inp.value === cur;
+}
+
+const COL_EXT = { none: [false, false], lidar: [true, false], camera: [false, true], both: [true, true] };
+
+function colExtMode() {
+  const l = !!$("cfg-col-ext-lidar")?.checked;
+  const c = !!$("cfg-col-ext-camera")?.checked;
+  return l && c ? "both" : l ? "lidar" : c ? "camera" : "none";
+}
+
+function colExtText(st) {
+  const es = st.external_state || {};
+  const label = st.external_label || "无外部避障";
+  if (!st.external || st.external === "none") return "外部避障：无（只查自碰撞）";
+  if (!es.mode || es.mode === "none") return `外部避障（${label}）：等采集起来…`;
+  if (!es.ok) return `⚠ 外部避障（${label}）没数据：${es.error}——手臂目标会被拦下`;
+  return `外部避障（${label}）：${es.voxels} 格在查 · ${Number(es.age_s || 0).toFixed(1)} s 前更新`;
 }
 
 function renderCollisionCfg(st) {
   const note = $("cfg-col-note");
-  const ids = ["cfg-col-backend", "cfg-col-planner", "cfg-col-detour", "btn-cfg-col"];
+  const extNote = $("cfg-col-ext-note");
+  const inputs = () => [...document.querySelectorAll("#panel-config-collision input")];
   if (!st || !st.available) {
-    ids.forEach((id) => { if ($(id)) $(id).disabled = true; });
+    inputs().forEach((el) => { el.disabled = true; });
     if (note) note.textContent = `碰撞检测：${st?.note || "没有碰撞模型"}`;
     return;
   }
-  ids.forEach((id) => { if ($(id)) $(id).disabled = false; });
-  colFillSelect($("cfg-col-backend"), st.backends, st.backend);
-  colFillSelect($("cfg-col-planner"), st.planners, st.planner);
-  const det = $("cfg-col-detour");
-  if (det && !colUi.cfgDirty && document.activeElement !== det) det.checked = st.detour !== false;
+  colFillRadios($("cfg-col-backend"), "backend", st.backends, st.backend);
+  colFillRadios($("cfg-col-planner"), "planner", st.planners, st.planner);
+  for (const id of ["cfg-col-ext-lidar", "cfg-col-ext-camera", "cfg-col-detour"]) if ($(id)) $(id).disabled = colUi.cfgBusy;
+  if (!colUi.cfgBusy) {
+    const [l, c] = COL_EXT[st.external] || COL_EXT.none;
+    if ($("cfg-col-ext-lidar")) $("cfg-col-ext-lidar").checked = l;
+    if ($("cfg-col-ext-camera")) $("cfg-col-ext-camera").checked = c;
+    if ($("cfg-col-detour")) $("cfg-col-detour").checked = st.detour !== false;
+  }
+  if (extNote) {
+    extNote.textContent = colExtText(st);
+    extNote.className = `note${st.external && st.external !== "none" && !(st.external_state || {}).ok ? " bad" : ""}`;
+  }
   if (note) {
     const bl = (st.backends || []).find((b) => b.id === st.backend_active);
     const parts = [`在用：${bl ? bl.label : st.backend_active}`];
@@ -52,21 +89,20 @@ function renderCollisionCfg(st) {
   }
 }
 
-async function collisionApplyCfg() {
-  const body = {
-    backend: $("cfg-col-backend")?.value,
-    planner: $("cfg-col-planner")?.value,
-    detour: !!$("cfg-col-detour")?.checked,
-  };
-  const btn = $("btn-cfg-col");
-  if (btn) btn.disabled = true;
+async function collisionApplyCfg(body) {
+  colUi.cfgBusy = true;
+  let st = null;
   try {
     const d = await post("/api/collision/config", body);
-    colUi.cfgDirty = false;
-    flash(d.ok ? d.message : (d.error || "设置失败"), !!d.ok);
-    renderCollision(d.collision);
-  } catch (e) { flash(String(e.message || e), false); }
-  finally { if (btn) btn.disabled = false; }
+    flash(d.message || "已应用", true);
+    st = d.collision;
+  } catch (e) {
+    flash(String(e.message || e), false);
+  } finally {
+    colUi.cfgBusy = false;
+  }
+  if (st) renderCollision(st);
+  else collisionRefresh(); // 没应用上：勾选退回服务端的值
 }
 
 function colFmtMm(v) {
@@ -113,6 +149,7 @@ function renderCollision(st) {
   const toolKey = JSON.stringify([tools, st.backend_active]);
   if (colUi.toolKey !== undefined && colUi.toolKey !== toolKey && colUi.geomShown) collisionShowGeometry(true);
   colUi.toolKey = toolKey;
+  if (st.external && st.external !== "none") parts.push(colExtText(st));
   if (st.last_check && st.last_check.checked) parts.push(`上次检查 ${Number(st.last_check.ms).toFixed(0)} ms`);
   parts.push(st.backend_active === "coal" ? "coal 后端" : "内置后端");
   if (now) {
@@ -122,9 +159,9 @@ function renderCollision(st) {
   }
   if (last) {
     const b = st.last_block;
-    last.textContent = b
-      ? `上次拦下（${b.time}）：${b.arm === "left" ? "左" : "右"}手 ${b.pair_text}，${b.distance_mm < 0 ? "穿透" : "间距"} ${Math.abs(b.distance_mm).toFixed(0)} mm`
-      : "还没有拦过";
+    last.textContent = !b ? "还没有拦过"
+      : b.no_data ? `上次拦下（${b.time}）：${b.arm === "left" ? "左" : "右"}手，${b.pair_text}`
+      : `上次拦下（${b.time}）：${b.arm === "left" ? "左" : "右"}手 ${b.pair_text}，${b.distance_mm < 0 ? "穿透" : "间距"} ${Math.abs(b.distance_mm).toFixed(0)} mm`;
     const p = st.last_plan;
     if (p) last.textContent += p.ok ? ` · 上次绕行（${p.time}）：${collisionPlanText(p)}` : ` · 上次绕行失败（${p.time}）：${p.reason}`;
   }
@@ -200,10 +237,10 @@ if ($("col-margin")) {
   $("col-margin").addEventListener("change", () => collisionConfig({ margin_mm: Number($("col-margin").value) }));
 }
 if ($("col-show")) $("col-show").addEventListener("change", () => collisionShowGeometry($("col-show").checked));
-["cfg-col-backend", "cfg-col-planner", "cfg-col-detour"].forEach((id) => {
-  if ($(id)) $(id).addEventListener("change", () => { colUi.cfgDirty = true; });
-});
-if ($("btn-cfg-col")) $("btn-cfg-col").addEventListener("click", collisionApplyCfg);
+for (const id of ["cfg-col-ext-lidar", "cfg-col-ext-camera"]) {
+  if ($(id)) $(id).addEventListener("change", () => collisionApplyCfg({ external: colExtMode() }));
+}
+if ($("cfg-col-detour")) $("cfg-col-detour").addEventListener("change", () => collisionApplyCfg({ detour: !!$("cfg-col-detour").checked }));
 
 // 卡片看得见、或三维在画碰撞体时每秒刷一次
 setInterval(() => {

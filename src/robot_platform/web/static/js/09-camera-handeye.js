@@ -169,7 +169,7 @@ function showColorIntrInfo() {
   if (!box || !sel) return;
   const f = (window.colorIntrFiles || []).find((x) => x.name === sel.value);
   if ($("btn-cam-intr-delete")) $("btn-cam-intr-delete").disabled = !sel.value || !!window.colorIntrLocked;
-  const lock = window.colorIntrLocked ? "配置已锁定，内参不能改（到「控制 → 配置」解锁）。" : "";
+  const lock = window.colorIntrLocked ? "配置已锁定，内参不能改（到左侧「配置」解锁）。" : "";
   if (!f) {
     box.textContent = lock + "出厂内参：随 ROS camera_info 走，无畸变系数。";
     return;

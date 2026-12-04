@@ -1,4 +1,4 @@
-// 14-chassis.js —— 底盘遥控：摇杆 / 按钮 / 键盘「按住才走」（键盘开关在底栏最右，按住 E/Q 立柱升降），底栏限速滑条，急停联动
+// 14-chassis.js —— 底盘遥控：摇杆 / 按钮 / 键盘「按住才走」（键盘监听在 18-keyboard.js），底栏限速滑条，急停联动
 // 按住期间每 CHASSIS_BEAT_MS 发一次 /api/chassis/move（x 前后、yaw 转向，归一化 ±1）当心跳；
 // 后端 0.5 s 收不到心跳就停车。松手、页面切走、失焦、急停都立刻发 /api/chassis/stop。
 
@@ -109,8 +109,7 @@ document.querySelectorAll(".chassis-hold").forEach((btn) => {
 
 // ---------------------------------------------------------------- 键盘
 const CHASSIS_KEYS = {
-  w: [1, 0], arrowup: [1, 0], s: [-1, 0], arrowdown: [-1, 0],
-  a: [0, 1], arrowleft: [0, 1], d: [0, -1], arrowright: [0, -1],
+  arrowup: [1, 0], arrowdown: [-1, 0], arrowleft: [0, 1], arrowright: [0, -1],
 };
 
 function chassisFromKeys() {
@@ -120,15 +119,18 @@ function chassisFromKeys() {
   chassisSet(x, yaw, "key");
 }
 
+// 只有光标在「打字」的地方才让键：滑条 / 勾选框 / 按钮拿着焦点时键盘控制照常（刚拖过速度滑条、点过 G 开关也能直接按）
+const KEY_PASS_INPUTS = new Set(["range", "checkbox", "radio", "button", "submit", "reset", "color", "file"]);
 function chassisTyping(ev) {
   const t = ev.target;
-  return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+  if (!t) return false;
+  if (t.tagName === "INPUT") return !KEY_PASS_INPUTS.has(String(t.type || "").toLowerCase());
+  return t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable;
 }
 
-// 立柱：按住 E 一直升、按住 Q 一直降，松键即停。速度由底栏「立柱长按」滑条定（mm/s）：
+// 立柱：按住 + 一直升、按住 − 一直降，松键即停（键盘监听在 18-keyboard.js）。速度由底栏「立柱长按」滑条定（mm/s）：
 // 按住期间每 LIFT_HOLD_MS 发一次 /api/lift/jog 续命，后端 0.5 s 没收到就自动停（松键消息丢了 / 断网也停），
 // 到行程两端也自动停。
-const LIFT_KEYS = { e: 1, q: -1 };
 const LIFT_HOLD_MS = 100;
 const LIFT_SPEED_KEY = "rdp.liftHoldSpeed";
 const liftHold = { dir: 0, timer: null, inflight: false };
@@ -184,40 +186,6 @@ function liftHoldStop(why) {
   clearInterval(liftHold.timer);
   liftHold.timer = null;
   post("/api/lift/stop", { reason: why || "松键" }).then(() => { window.liftTargetDirty = false; }).catch(() => {});
-}
-
-document.addEventListener("keydown", (ev) => {
-  if (!$("chassis-keys-on")?.checked || chassisTyping(ev)) return;
-  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-  const k = ev.key.toLowerCase();
-  if (k in LIFT_KEYS) {
-    if (!window.ROBOT?.lift) return;
-    ev.preventDefault();
-    if (ev.repeat) return;
-    if ($("btn-lift-up")?.disabled) { flash("立柱现在不能动（未开真机运动？）", false); return; }
-    liftHoldStart(LIFT_KEYS[k]);
-    return;
-  }
-  if (!(k in CHASSIS_KEYS)) return;
-  if (!window.ROBOT?.chassis) return;
-  ev.preventDefault();
-  if (ev.repeat && chassis.keys.has(k)) return;
-  chassis.keys.add(k);
-  chassisFromKeys();
-});
-document.addEventListener("keyup", (ev) => {
-  const k = ev.key.toLowerCase();
-  if (k in LIFT_KEYS) { if (liftHold.dir === LIFT_KEYS[k]) liftHoldStop("松键"); return; }
-  if (!chassis.keys.delete(k)) return;
-  chassisFromKeys();
-});
-if ($("chassis-keys-on")) {
-  $("chassis-keys-on").addEventListener("change", () => {
-    if (!$("chassis-keys-on").checked) {
-      chassis.keys.clear(); if (chassis.src === "key") chassisRelease("关键盘");
-      liftHoldStop("关键盘");
-    }
-  });
 }
 
 // 看不到页面 / 失焦：一律停

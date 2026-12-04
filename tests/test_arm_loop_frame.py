@@ -320,6 +320,45 @@ def test_status_reports_loop_rate(rig):
     assert hz is not None and 50 < hz < 130
 
 
+def test_waypoints_detour_blocked_leg(rig):
+    """连着走的几段里某段直线会撞：开 detour 就给那段接上绕行折线（不停），不开就拦。"""
+    from robot_platform.collision.guard import CollisionBlocked
+
+    _profile, _backend, _rec, loop = rig
+    loop.engage()
+    n = len(_cmd(loop, "right"))
+    q0 = _cmd(loop, "right")
+    via = q0 + 0.05
+    goal = q0 + 0.02
+    mid = q0 + np.r_[0.08, np.zeros(n - 1)]
+
+    class FakeGuard:
+        enabled = True
+        detour = True
+        last_plan = None
+        calls = []
+
+        def check_move(self, arm, a, b, others, external=True):
+            self.calls.append(("check", external))
+            if np.allclose(b, via):
+                raise CollisionBlocked("去提升点路上会撞")
+            return {"checked": True}
+
+        def plan_move(self, arm, a, b, others, limits, external=True):
+            self.calls.append(("plan", external))
+            self.last_plan = {"ok": True, "waypoints": 1}
+            return {"path": [mid.tolist(), b.tolist()]}
+
+    g = loop.collision_guard = FakeGuard()
+    with pytest.raises(CollisionBlocked):
+        loop.set_waypoints([via, goal], arm="right", externals=[True, False])
+    plans = loop.set_waypoints([via, goal], arm="right", externals=[True, False], detour=True)
+    assert len(plans) == 1 and plans[0]["segment"] == 0
+    assert ("plan", True) in g.calls and ("check", False) in g.calls  # 第二段照旧只查自碰撞
+    _wait_reached(loop, "right", np.clip(goal, *np.asarray(loop._arm("right").limits).T), timeout_s=8.0)
+    loop.collision_guard = None
+
+
 # ---------------------------------------------------------------- 急停锁存 / 占用撤销 / 每拍钩子
 
 LATCH = "急停已锁定：确认安全后复位"
@@ -482,3 +521,19 @@ def test_on_cycle_hook_runs_every_cycle_and_cannot_stop_frames(rig):
     errs = [loop.status()["last_error"] or "" for _ in range(20)]
     assert any("on_cycle" in e and "钩子坏了" in e for e in errs), errs
     loop.on_cycle = None
+
+def test_latched_estop_refuses_waypoints_and_revoked_owners(rig):
+    """连着走的几段（set_waypoints）和单个目标一样：急停锁存时拒绝，占用被撤销的旧任务的下一步也拒绝。"""
+    _profile, _backend, _rec, loop = rig
+    loop.engage()
+    q0 = _cmd(loop, "right").copy()
+    loop.estop_hold(latch=LATCH)
+    with pytest.raises(PermissionErrorMotion, match="急停已锁定"):
+        loop.set_waypoints([q0 + 0.02, q0 + 0.04], arm="right")
+    assert loop._arm("right").path == []
+    loop.clear_inhibit()
+    loop.acquire_owner("right", "task:a")
+    loop.revoke_owners()
+    with pytest.raises(PermissionErrorMotion, match="占用已撤销"):
+        loop.set_waypoints([q0 + 0.02], arm="right", owner="task:a")
+    loop.set_waypoints([q0 + 0.02], arm="right")

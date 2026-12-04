@@ -13,12 +13,13 @@ from robot_platform.calib.handeye.capture_task import CaptureTask
 from robot_platform.calib.handeye.config import camera_choices, effective_camera, load_config
 from robot_platform.perception.stereo_match import StereoMatcher
 from robot_platform.perception.cloud_api import CameraCloudMixin
+from robot_platform.perception.camera_remote import RemoteCameraMixin
 from robot_platform.perception.debug_port import DebugPortMixin
 from robot_platform.calib.handeye.capture_api import CaptureMixin
 from robot_platform.calib.handeye.solve_api import SolveMixin
 
 
-class HandEyeAPI(CameraCloudMixin, DebugPortMixin, CaptureMixin, SolveMixin):
+class HandEyeAPI(RemoteCameraMixin, CameraCloudMixin, DebugPortMixin, CaptureMixin, SolveMixin):
     def __init__(self, app) -> None:
         self.app = app
         self._lock = threading.Lock()
