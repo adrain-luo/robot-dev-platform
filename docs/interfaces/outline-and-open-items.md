@@ -52,7 +52,7 @@
 | Q14 | 纯视觉优先；除非超时/计算失效之类无正常输出，一律默认纯视觉数据；纯视觉无正常数据才用 PnP | 采纳，最终规则见 Q14 详述；“纯视觉”= 同事的视觉点坐标算法（Q34） |
 | Q16 | 按推荐 | 已读 `g1-kinematics`（inventory §5.3）：`main` 只有 README，代码在特性分支；`avoidance.md` 按 `AvoidancePlanner` 真实接口写。关闭；新增 C3-03 查现场用的是哪个分支 |
 | Q22 | 之后再讨论；倾向：运行时监控 + 人离机停控制，不要书面授权条目 | 推迟；倾向与我的提醒已记在 Q22 详述；`test-plan.md` 的上机授权章节先留占位 |
-| Q24 | 用语言指令是否输入来区分，可换类似字段名；两个都给 = VLA；共同遵守项同意；机器人侧排查：旧名现在可放心用；并贴了实际 PICK 载荷（无语言字段） | 规则 v2（Q24 详述）：新字段 `language_prompt` 非空 = VLA（含两个都给），旧名 `language_instruction` 永远忽略，状态回显 `strategy` + `strategies` 能力声明；只剩字段名与能力声明两个小确认 |
+| Q24 | 用语言指令是否输入来区分，可换类似字段名；两个都给 = VLA；共同遵守项同意；机器人侧排查：旧名现在可放心用；并贴了实际 PICK 载荷（无语言字段）；**后续确认：字段名 `language_prompt` 和 `strategies` 能力声明都可以** | 规则 v2 定稿（Q24 详述）：新字段 `language_prompt` 非空 = VLA（含两个都给），旧名 `language_instruction` 永远忽略，状态回显 `strategy` + `strategies` 能力声明。**关闭** |
 | Q26 | `stereo_grid` 是测试功能，演示调试级 | 采纳为“接入方式”的描述；但随 Q34，它的**算法**是纯视觉首选，所以 Q13 的后端封装恢复为必做 |
 | Q27 | 规范“现状”请 Codex 查 | 第二轮 C2-01 + 第三轮 C3-02；默认双列（现场/目标），“现场”一列只写 Codex 核对过的 |
 | Q28 | 18086 是底盘移动，遥控器的另一种形态，不操纵机械臂 | 采纳，标【用户】；规范写“现场写机械臂的进程只有 `arm_task_node`”；C2-04 降为 P2 的静态复核 |
@@ -60,9 +60,9 @@
 | Q30 | 都可以，这部分 Claude 负责 | 新增 `time-sync.md`：要求、推荐方案、验收测量方法，并作为 `capture_stamp.verified=true` 的前提；只写文档，不动现场机器 |
 | Q31 | 请 Codex 给；平台完全按说明发；发布记录可查；并贴了一条 PICK | PICK 样本已入账（inventory §12.9）；PLACE、RESET 与统计仍由第三轮 C3-01 查 |
 | Q32 | 末端是吸盘；长期做成可选、可软件快改配置的末端 | 规范新增“末端配置（end_effector profile）”；同时发现三套末端定义不一致（I-11），引出 Q33 |
-| Q33 | URDF 末端就是接触点；同事平台手动标注末端偏移；重力补偿同事侧有做，你验证过、未放进系统；**现场装的是 `弯折下探吸盘`，吸盘中心比 URDF 里那个点低约 0.11 m** | 规范按“URDF 点 = IK 末端点，吸盘中心在其下约 0.11 m”写；末端配置带可选 `payload_ref`；唯一待你说明：这 0.11 m 现在由什么补偿（我在 fd7c511 没找到） |
-| Q34 | “纯视觉”是同事那里计算视觉点坐标的算法，函数名我查 | = `DetectLocalize`：`acquire_points` L271 → `calibrate` L395 → `extract_center` L509（inventory §2.3）；质量偏低不算“无正常输出”仍按我的理解 |
-| Q35 | （你没有说；我读 `target_height_m` 的用法时发现） | PICK 带 `target_height_m` 现场会 SSH 到 164 运行 `g1d_height_control` 驱动升降，与“本侧暂不涉及升降”不一致；规范标注副作用与写者，语义请你说明 |
+| Q33 | URDF 末端就是接触点；同事平台手动标注末端偏移；重力补偿同事侧有做，你验证过、未放进系统；现场装的是 `弯折下探吸盘`，吸盘中心比 URDF 点低约 0.11 m；**这 0.11 m 是人工在外部补偿的，不用过度担心，平台标记末端时都会带** | 规范按“URDF 点 = 部署线 IK 末端点，吸盘中心在其下约 0.11 m；软件不补偿，由人工外部补偿”写；部署线 profile 的 `tcp_m = 0` 必须附这条注。**关闭** |
+| Q34 | “纯视觉”是同事那里计算视觉点坐标的算法，函数名我查；**后续：质量低怎么判？过低在算法侧不输出也行；算出来但不可靠要不要输出？让我拿主意** | provider = `DetectLocalize`（inventory §2.3）。质量方案见 Q34 详述：三档 `good / degraded / unreliable`；`unreliable` 算法侧不输出坐标（视为无正常输出 → PnP → 仍不行则本次失败不动）；`degraded` 照常用并带质量。按推荐，不回复即按此写 |
+| Q35 | （我读 `target_height_m` 的用法时发现）**你答：它是桌面高度；抓取或放置需要调整桌面高度时才传；可选，不是必填** | 我对照代码核对了“可选”（缺省则跳过，状态 `HEIGHT_ADJUST_SKIPPED`）；PICK 与 PLACE/RELEASE 都读它。规范：可选、米、桌面高度；升降副作用与写者如实标注。余一个不阻塞的疑点：代码换算 `target − 0.7`，0.38 得 −0.32 m，等 C3-05 的 journal 数据 |
 
 ## 1. 文档大纲
 
@@ -144,7 +144,7 @@ flowchart LR
 | Q11 | setpoint 100 vs 200 ms | **已答复**：按推荐 | 文档统一 100 ms（D5），200 记为不一致 |
 | Q12 | 采集时间戳 | 部分已核对（F6、F8、F12、F14）；字段存在性已静态核对；运行时是否填充未采样；不回复=按推荐 | |
 | Q13 | stereo_grid 适配 | **恢复为必做**（随 Q34：纯视觉首选 provider 没有后端一次性入口）；方案不回复=按推荐 | 见 Q13 详述 |
-| Q14 | 仲裁阈值 | **已答复**（§0.2）：纯视觉优先，无正常输出才用 PnP | 纯视觉 = `DetectLocalize`（Q34）；质量偏低不算“无正常输出”按我的理解 |
+| Q14 | 仲裁阈值 | **已答复**（§0.2）：纯视觉优先，无正常输出才用 PnP | 纯视觉 = `DetectLocalize`（Q34）；质量三档：`unreliable` 算无正常输出（→ PnP），`degraded` 照常用（Q34 方案，按推荐） |
 | Q15 | 标签词表 | **已定**（D3）；余项已证实（F6：数字类无显式尺寸） | 进“已知限制” |
 | Q16 | 是否读 g1-kinematics | **已答复，已读**（inventory §5.3） | 代码在特性分支；现场用哪个 → C3-03 |
 | Q17 | 避障开/关/降级 | 不回复=按（修订后的）推荐 | |
@@ -154,7 +154,7 @@ flowchart LR
 | Q21 | YOLO 权威仓库 | 事实已齐（F6：现场=上游旧提交+本地改动）；归 Q29 | |
 | Q22 | 测试计划授权与归档 | **推迟**（你说之后再讨论）；倾向已记录 | 见 Q22 详述 |
 | Q23 | 未读范围 | **部分完成** | `技能层_设计.md`、`test_arm_side_interface.py` 已读；`architecture-review.md`（628 行）不读，除非你要；g1-kinematics 见 Q16 |
-| Q24 | **PICK 策略切换器的形态** | **已答复，规则 v2**：新字段 `language_prompt` 非空 = VLA（含两个都给）；旧名永远忽略 | 待你确认字段名与 `strategies` 能力声明 |
+| Q24 | **PICK 策略切换器的形态** | **已答复，已关闭**：规则 v2 定稿，字段名 `language_prompt` 和 `strategies` 能力声明已确认 | 现行代码都不识别，规范标“待实现” |
 | Q25 | **需求传 Git：推到哪里** | **已解决** | 文档位置：`draft/interface-spec` 的 `docs/interfaces/` |
 | Q26 | **stereo_grid 现场是否用于生产抓取** | **已答复，随 Q34 修订**：接入是调试级，算法是纯视觉首选 | Q13 恢复为必做 |
 | Q27 | **规范“现状”用哪个版本** | **已答复，已核对**（F11）：现场 = fd7c511；余：其他副本/多台 Box → C3-02 | 默认双列（现场/目标） |
@@ -163,15 +163,15 @@ flowchart LR
 | Q30 | **时间同步** | **已答复**：都可以，由我负责；实测数据已到（F14） | 新增 `time-sync.md`，只写文档 |
 | Q31 | **作业平台实际发的 JSON 样例** | **部分已答复**：PICK 样本已给（无语言字段）；PLACE/RESET/统计 → C3-01、C3-06 | Q24 规则的前提已确认 |
 | Q32 | **现场物理末端** | **已答复**：吸盘；长期可选、软件快改配置 | 引出 Q33 |
-| Q33 | **吸盘的“作用点”现在由什么定义** | **事实已答复**【用户】：现场 `弯折下探吸盘`，中心低 URDF 点约 0.11 m | 余项：这 0.11 m 由什么补偿（你一句话） |
-| Q34 | **“纯视觉”指哪个 provider；质量偏低算不算无正常输出** | **已答复**：= 同事的 `DetectLocalize`（我查了函数名）；质量那条按我的理解 | |
-| Q35 | **`target_height_m` 驱动升降立柱** | **你答**（新增） | 与 Q10 的前提不一致；C3-05 只读确认现场 |
+| Q33 | **吸盘的“作用点”现在由什么定义** | **已答复，已关闭**【用户】：0.11 m 由人工在外部补偿；平台标记末端会带 | 部署线 `tcp_m = 0` 加注 |
+| Q34 | **“纯视觉”指哪个 provider；质量低怎么判、不可靠要不要输出** | provider 已答复；质量由我拿主意：三档方案，按推荐（见详述） | 改了我之前“质量低照常用”的理解 |
+| Q35 | **`target_height_m` 驱动升降立柱** | **已答复**【用户】：桌面高度，可选；PICK/PLACE 都读 | 余：`target − 0.7` 的换算疑点 → C3-05 数据；升降不并入本轮接口 |
 | Q36 | **18086 底盘遥控服务无鉴权、绑定 `0.0.0.0`** | **提示**（新增，不在接口范围） | 默认：规范只记录事实，不改现场 |
 
 ### 2.A 需要你来定
 
 **Q24 PICK 策略（路径/方案）切换器怎么设计？**（新增，来自 D2）
-- **状态（2026-12-10）：已答复，规则 v2 只剩两个小确认**（字段名、能力声明，见末尾）。
+- **状态（2026-12-10）：已答复，已关闭**——字段名 `language_prompt` 和 `strategies` 能力声明你都确认可以，规则 v2 按下面写定。
 - 问题（原文）：期望 PICK 能在“视觉 + IK”与“VLA”等方案间切换。切换位放在哪、叫什么、默认什么、未实现时怎么回？
 - 你的答复：①用可选语言指令是否输入来区分；为防护可以换一个类似的其他字段名；②两个字段都给 = VLA；③“所有策略共同遵守”那一条同意；④机器人侧已排查，旧名 `language_instruction` 现在可以放心用（单发 PICK 被拒、PLACE/RELEASE 接受但忽略、两个都给只用 `target_object`）。你贴的实际发布内容只有 `task_id`、`phase`、`target_object`、`target_height_m`（inventory §12.9）。
 - 我对照 fd7c511 的代码核对了第④条的三种情况，都对（唯一的边角：带 `params.target_torso/mock_torso` 的 PICK 即使没有 `target_object` 也会被接受）。
@@ -179,7 +179,7 @@ flowchart LR
   1. 旧名“现在”确实安全，但这只对**现在的节点**成立。规范一旦把它升级成 VLA 的触发条件，凡是还在发旧语义载荷的就会误触发：docx 示例和 SFY@main 都把它当 YOLO label（`"language_instruction":"XiongMao"`）。换名没有成本（现场没有人在发它），所以推荐换名，旧名保留为“已弃用、永远忽略”。你若坚持沿用旧名，规范也能写，代价是上述误触发风险。
   2. “两个都给 = VLA”我同意，比我之前的“两个都给仍走视觉”更自然（VLA 可以把 `target_object` 当上下文）。代价是：**还没实现 VLA 的节点（现场 fd7c511、body-watch）不认识新字段**——只给新字段的 PICK 会被拒（安全失败），但两个都给会悄悄走视觉：请求的是 A，执行的是 B。所以规则 5 要加能力声明。
 - 规则 v2（取代我之前的 8 条；“所有策略共同遵守”保留）：
-  1. 请求新增可选字符串 **`language_prompt`**（名字是我的提议：pi05 的语言输入就叫 prompt，又和旧名区分；你可改）。去掉首尾空白后非空 → 策略 `vla`；缺省或为空 → `vision_ik`（= 现状，行为不变）；
+  1. 请求新增可选字符串 **`language_prompt`**（名字是我的提议：pi05 的语言输入就叫 prompt，又和旧名区分；你已确认）。去掉首尾空白后非空 → 策略 `vla`；缺省或为空 → `vision_ik`（= 现状，行为不变）；
   2. 两个字段都给（`target_object` + `language_prompt`）→ `vla`，`target_object` 作为附加上下文交给 VLA（用不用由 VLA 实现定）；只给 `language_prompt` 的 PICK 也走 `vla`（此时不要求 `target_object`）；
   3. 旧名 `language_instruction`：已弃用的保留名，**任何节点都不把它当触发条件**，继续被忽略；
   4. 只有 PICK 系 phase（`PICK`、`SUCTION_PICK`、`CIGARETTE_PICK`）看 `language_prompt`；`PLACE`/`RELEASE`/`RESET` 等一律忽略它，与旧名今天的行为一致；
@@ -188,7 +188,7 @@ flowchart LR
   7. 请求侧不设 `strategy` 字段（撤回我之前的规则 1）；以后要加第三种策略，再以加性字段引入；
   8. 所有策略共同遵守（你已同意）：只经 `ArmPort`/租约下发；任何退出路径都留下保持；不绕过速度/加速度/位置限；E-STOP/PAUSE 不能被策略覆盖；VLA 不能继续自己直写 `rt/lowcmd`（F7：要么改走 ArmPort/租约，要么与 `vision_ik` 进程级互斥，留到 VLA 接入时再定，规范只写这条约束）；
   9. 本轮只写接口，不写 VLA 实现；**现行代码还不识别 `language_prompt`、`strategy`、`strategies`**，规则 v2 是目标接口，规范里对现场（fd7c511）和 body-watch 都标“待实现”；切换点放节点分发层（`skills/pick_task.py` 之上），不改 `ArmPort`。
-- 要你确认的只有两点：①字段名 `language_prompt` 行不行（或你指定一个）；②状态里加 `strategies` 能力声明行不行。不回复就按 v2 写。
+- 两个小确认（字段名 `language_prompt`、状态里加 `strategies` 能力声明）：你已确认可以。
 
 **Q25 “需求传 Git”：Codex 任务单和这套文档推到哪里？**（新增）
 - **状态（2026-12-10）：已解决**。Codex 任务单已上传；文档位置我定：`robot-dev-platform` 的 `draft/interface-spec` 分支、`docs/interfaces/`（不变）。下面的原推荐留作记录。
@@ -246,21 +246,33 @@ flowchart LR
 - 你的推荐：请你直接回答；规范按你的回答写。
 
 **Q33 吸盘的“作用点”现在由什么定义？**（新增，来自 Q32 的答复和对 g1-kinematics 的补读）
-- **状态（2026-12-10）：事实已答复，余一项待你说明**【用户】——①部署线把 URDF 的 `right_dex1_tool_link` 当 IK 的末端点；②同事平台的末端偏移是手动标注的；③重力补偿同事侧有做，你验证过、还没放进系统；④**现场装的是平台的 `弯折下探吸盘`，吸盘中心比 URDF 里那个点低约 0.11 m**。
+- **状态（2026-12-10）：已答复，已关闭**【用户】——（余项已答，见本条最后一段）①部署线把 URDF 的 `right_dex1_tool_link` 当 IK 的末端点；②同事平台的末端偏移是手动标注的；③重力补偿同事侧有做，你验证过、还没放进系统；④**现场装的是平台的 `弯折下探吸盘`，吸盘中心比 URDF 里那个点低约 0.11 m**。
 - 我的理解：你前面说的“URDF 末端就是接触点”，是指部署线把 URDF 点当作 IK 的末端点；它并不等于吸盘中心（第④条）。若我理解错了，请指出。
 - 规范据此写：部署线 `tip_link = right_dex1_tool_link`、`tcp_m = 0`；物理接触点（吸盘中心）在其下方约 0.11 m（用户确认）；平台 TCP = `(right_wrist_yaw_link, tcp_m)`，`tcp_m` 人工标注；避障模型 `bent_suction` 已按新末端建；重力补偿（载荷文件）属平台能力，部署线尚未接入。末端配置必须显式写 `(tool_link, tcp_m, approach_axis)`，带可选 `payload_ref` 和碰撞模型引用；三套定义各自在适配层声明、不互换。
-- **待你说明（唯一一项）**：这 0.11 m 在部署线里现在由什么补偿？我在 fd7c511 里没找到：IK 的 TCP 偏置为零；`pick_config.py` 的目标偏置（`FINAL_TARGET_X_OFFSET`、`BASE_TARGET_Z_OFFSET`、标签偏置）都是 0，其余偏置（0.05/0.08/0.17）都不是它；`target_height_m` 不是末端偏置（它驱动升降，见 Q35）。剩下的可能：18081 `/xyz` 给的点已经含偏移、沿接近轴 1 cm 步进直到吸住（现场用了 `--use-axis-line-startup2-to-grasp`）、或者别的参数。你一句话告诉我即可，Codex 不用查。
+- **余项已答复【用户】**：这 0.11 m 是**人工在外部补偿**的（人工操作，软件里没有）；不用过度担心，用平台标记末端时都会带上。规范据此：部署线 profile 的 `tcp_m = 0` 附注“吸盘中心与 `right_dex1_tool_link` 的差由人工在外部补偿，软件不补偿”；以后统一 IK 改用 `(tool_link, tcp_m)` 时，吸盘 profile 的 `tcp_m` 才是软件里的权威来源，不能拿部署线的零偏置当吸盘中心。
 
 **Q34 “纯视觉”指哪个 provider？**（新增）
-- **状态（2026-12-10）：已答复**——你说是同事那里计算视觉点坐标的算法，让我查函数名。我的判断：`robot-dev-platform` 的 `DetectLocalize`（`perception/detect_localize.py`）：`acquire_points` L271 → `calibrate` L395 → `extract_center` L509（辅助函数 `_robust_plane` L83、`_grid_reject` L121、`_center_from_grid_inliers` L149；视差来自 `stereo_match.py::StereoMatcher.match` L70）。输入的“视觉点”是 18081 `/pose` 返回的 `point_adjustments.left_yolo/right_yolo.points_px`。完整清单见 inventory §2.3。**如果你指的是别的（例如 18081 自带的 `stereo_plane`），告诉我一个名字，我改。**
+- **状态（2026-12-10）：已答复**（provider）；质量判定按我的方案、不回复即按此写（见下面最后一条）——你说是同事那里计算视觉点坐标的算法，让我查函数名。我的判断：`robot-dev-platform` 的 `DetectLocalize`（`perception/detect_localize.py`）：`acquire_points` L271 → `calibrate` L395 → `extract_center` L509（辅助函数 `_robust_plane` L83、`_grid_reject` L121、`_center_from_grid_inliers` L149；视差来自 `stereo_match.py::StereoMatcher.match` L70）。输入的“视觉点”是 18081 `/pose` 返回的 `point_adjustments.left_yolo/right_yolo.points_px`。完整清单见 inventory §2.3。**如果你指的是别的（例如 18081 自带的 `stereo_plane`），告诉我一个名字，我改。**
 - 随之而来的三点：①它是 Q14 的默认 provider，所以 Q13 的无状态后端封装恢复为必做（`Q26` 状态已改）；②它没有共享 frame id 和采集时间戳，仲裁器要把 `capture_stamp.source` 记为 `none`，质量字段由封装给出；③操作员级 3 mm 抬升保护在前端，封装里要变成前后稳定性检查。
-- 仍待确认的一小点：它返回了结果但质量字段偏低，我按“照常使用、如实带出质量”处理，不算“无正常输出”。不回复就按这样写。
+- **质量怎么判、不可靠要不要输出（你让我拿主意；2026-12-10 我读完 `detect_localize.py` 后的方案）**
+  - 我怎么理解“质量”：不是“准不准”（线上没有真值），而是**数据对这个结果支撑得够不够**——自洽证据。现有信号和我读到的两点（详见 inventory §2.3「质量信号盘点」）：①**硬失败已有**（没手眼、没四点掩膜、某只眼缺深度 > 20%、点数 < 3、找不到平面、网格拟合秩不足……都会 `ok=false`），这些本来就是“无正常输出”；②**“算出来了但不可靠”现在没有闸门，而且算法会自我修饰残差**：`_grid_reject` 逐个剔点直到 `fit_max ≤ 10 mm` 或只剩 6 个点，格心外推只要 ≥ 3 个观测、≥ 2 行 ≥ 2 列。所以残差几乎总是“好看”，**真正的危险信号是丢了多少点、还剩多少、行列跨度多大**。
+  - 方案：
+    1. 质量三档，由算法侧（provider）给出：`good` / `degraded` / `unreliable`。规范只定义语义和字段名（`quality.level`、`quality.reason`、关键指标），**阈值是 provider 配置、规范不写数值**。判据（任一项过线即降档，一律用**比例**，因为 `grid_n` 可变）：覆盖（保留点占 2·(n+1)² 的比例、每只眼缺深度比例、被丢弃比例、行/列跨度）、残差（平面 rms/max、网格拟合 rms；注意 `fit_max` 受构造限制，不单独当判据）、检测置信度（YOLO）；以后加稳定性（两次取点的中心差，即 Q13 的前后一致性检查）。
+    2. **`unreliable` → 算法侧不输出目标坐标**：返回 `valid=false`、`reason=LOW_QUALITY`，指标放在 `diagnostics`（便于调试，但**不放在目标字段里**，免得被误用）。仲裁器看来就是 Q14 的 `no_valid_output` → 改用 PnP；PnP 自己也按同样三档判，也 `unreliable` 或失败 → 本次抓取失败（`LOCALIZATION_FAILED`），**不动**，等重试。
+    3. **`degraded` → 照常输出并使用**，`quality.level` 和关键指标如实带到状态里（可观测，不拦截）。
+    4. 阈值怎么定：`test-plan.md` 里一个采集项——在典型距离（0.4–0.6 m）采一批正常样本，再故意制造变差场景（遮挡、反光、倾斜、远近），看各指标分布；`unreliable` 设在“最差的好样本”之外留裕量。数值由你上机后定。
+  - 为什么**不**“算出来不可靠也输出、让下游自己判”：①下游的速度/加速度/位置限保证的是手臂“怎么动”，管不了目标“对不对”；目标错了就是一次吸错位置的动作；②拒绝的代价只是重试一次，输出错的代价是碰撞或吸错；③“输出但打标”要求每个消费者都记得查标记，漏查就是静默错误；不输出是 fail-closed，规范也更简单。这与你说的“过低直接在算法侧不输出也行”一致。
+  - 与之前的差异：我之前的理解是“质量低照常用”；现在拆成 `degraded`（用）和 `unreliable`（不用）。Q14 规则 4 已同步改。
+  - 按推荐执行；你有异议再改。唯一的取舍是 `unreliable` 之后“先试 PnP”（符合你 Q14 的“无正常数据 → PnP”）还是“直接失败”；我按前者写。
 
 **Q35 `target_height_m` 现场会驱动升降立柱，这和“本侧暂不涉及升降”怎么对？**（新增，读 `target_height_m` 的用法时发现）
 - 事实（inventory §1.6，fd7c511）：你贴的 PICK 带 `target_height_m: 0.38`。节点收到后读 `http://127.0.0.1:28087/api/lift_height`，算出升降指令高度（`robot_base_min_height_m` 默认 0.7），再 **SSH 到 164 运行 `g1d_height_control <网卡> <指令高度>`**（unitree_sdk2 二进制）动升降；取消/急停时 SSH 运行 `g1d_simple_control <网卡> stop`。现场启动命令的 `--skip-base-adjust` **不跳过**这一步。
 - 为什么要问：①安全不变式 2 说的是执行器“只有一个写者”，升降是另一条由 SDK 二进制直接发 DDS、不经 guardian 的路径；②你在 Q10 里说“本侧暂不涉及升降”，但外部接口的这个字段现场确实在驱动它；③样例 0.38 减去默认 0.7 得 −0.32 m，我从代码里读不出这个字段的物理含义（物体高度？升降目标？）和是否被截断。
 - 影响：`external-arm-task-api.md` 里 `target_height_m` 的单位、语义和副作用；写者清单要如实写成两个（`arm_task_node` → 手臂；`g1d_height_control` → 升降）；急停语义（急停会调用 `stop`）。
-- 你的推荐：规范把 `target_height_m` 记为“可选，米，部署线会据此调整升降，语义待你说明”；升降不并入本轮接口统一，只在外部接口文档里标注副作用与写者。请你用一两句话说明这个字段的含义（对谁、相对什么）。Codex 只读确认现场的几件事（C3-05），**不调用 28087 或任何升降程序**。
+- **状态（2026-12-10）：已答复**【用户】——`target_height_m` 是**桌面高度**；抓取或放置任务需要调整桌面高度时才传这个参数；**可选，不是必填**。
+- 我对照 fd7c511 核对：缺省时跳过（状态 `stage=HEIGHT_ADJUST_SKIPPED`，`error_message="no_target_height_m"`，这是 `RUNNING` 里的信息性文字，不是失败）；**PICK 与 PLACE/RELEASE 都读它**（抓取失败致命、放置非致命）。
+- 规范这样写：`target_height_m`：可选，有限实数，米，桌面高度（用户）；PICK 与 PLACE/RELEASE 都可带；缺省 = 不调整；收到后部署线可能先动升降立柱再动手臂（副作用与写者如实标注：升降由 164 上的 SDK 二进制直接发，不经 guardian）；换算和范围检查属升降一侧，不属于手臂接口。一致性测试里加“缺省 → `HEIGHT_ADJUST_SKIPPED`”。
+- 我留一个**不阻塞**的疑点：代码换算 `desired = target_height_m − robot_base_min_height_m(0.7)`，桌面高度 0.38 m 会得到 −0.32 m，我读不出下位机会不会截断、`physical_height_m` 是什么口径。C3-05 要的 journal 行 `[height_driver][target_calc]` 会打印这些数，等 Codex 回来我对一下，你不用回答。
 
 **Q1 治理：评审与合并走哪条线？**
 - **状态（2026-12-10）：已答复**——按推荐，但**不要放在同事 `main`**，`main` 留着及时/实时同步最新代码。落实：规范不进 `main`，我也不向 `main` 推任何东西；留在 `draft/interface-spec`，你审完合到 `safety/integration`（或你另指的分支）；契约版本文档写 1.3。
@@ -304,7 +316,7 @@ flowchart LR
   1. 默认永远用“纯视觉”的结果；**不**因为“两路结果相差大”或“PnP 看起来更准”而切换；
   2. 只有纯视觉**没有正常输出**才改用 PnP。触发类别（配置键名，规范不写数值）：`provider_unavailable`（连不上/进程不在）、`timeout`、`compute_failure`（报错/异常）、`no_valid_output`（返回了但没有可用目标，如 `valid=false`、空结果）；超时的数值是配置项（如 `vision.timeout_s`），由你上机采集后定；
   3. 切到 PnP 时结果必须带 `provider="pnp_mono"`、`fallback_from`、`fallback_reason`，下游看得出这是兜底结果；PnP 也失败 → 本次定位失败，不再尝试别的 provider；
-  4. 纯视觉有输出但质量偏低：**照常使用纯视觉**，质量字段如实带出，不算“无正常输出”（我的理解，见 Q34）；
+  4. 质量分三档（Q34）：`degraded` → 照常使用纯视觉，质量字段如实带出；`unreliable` → 算法侧不输出坐标，等同 `no_valid_output`（reason `LOW_QUALITY`），按规则 2 改用 PnP；PnP 也 `unreliable` 或失败 → 本次失败（规则 3）。（修订：此前我写的是“质量偏低照常使用”）；
   5. “纯视觉”指同事的视觉点坐标算法，即 `DetectLocalize`（stereo_grid，Q34）；18081 自带的 `stereo_feature`（`stereo_plane`）不在这条链里，除非你另说。
 - 问题：纯视觉优先、PnP 兜底的触发条件（provider 不可用/超时/质量字段不过/差异过大）阈值怎么定。
 - 影响：影响上机行为。

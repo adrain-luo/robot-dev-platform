@@ -77,8 +77,10 @@
 ### 1.6 `target_height_m` 会驱动升降立柱（VAC@fd7c511，用户贴的 PICK 载荷里有这个字段）
 
 - `parse_request` 读 `target_height_m`（顶层，或 `params.target_height_m`；必须有限数，L337-345）。`run_pick` 里 `_height_adjust_before_pose_adjust(request)` **无条件调用**（`node/arm_task_node.py` L556），它在 `target_height_m is None` 时跳过（L803-810），否则调用 `HeightDriver.adjust_from_pick_height`（L817）。现场启动命令里的 `--skip-base-adjust` 只影响其后的 base adjust（L557），**不跳过高度调整**。
-- `hal/height_driver.py`：读 `http://127.0.0.1:28087/api/lift_height`（`DEFAULT_LIFT_HEIGHT_STATUS_URL` L25；要求 `offset_valid`，取 `hispeed_y_m`、`physical_height_m`、`lift_offset_m`）；`desired_physical_lift = target_height_m − robot_base_min_height_m`（默认 0.7，L65/L100）、`delta_lift = desired − physical_height_m`、`command_height = hispeed_y_m + delta_lift`（L100-104）；然后 **SSH 到 164（`DEFAULT_API_SSH_HOST`）运行 `cd /home/unitree/unitree_sdk2/build/bin && ./g1d_height_control <网卡> <command_height>`**（`_run_height_control` L216-227），要求输出含 `RESULT SUCCEEDED`；超时默认 30 s；取消/急停时 SSH 运行 `./g1d_simple_control <网卡> stop`（`stop` L194-213，`arm_task_node.py` L460 在 E-STOP 路径调用）。SSH 口令来自环境变量，仓库默认空。
-- 观察：样例载荷 `target_height_m = 0.38`，按上面公式减去默认 0.7 得 −0.32 m 的期望升降量；这个字段的物理含义（物体高度？升降目标？）和是否被截断，**我从代码里读不出来**（Q35）。
+- `hal/height_driver.py`：读 `http://127.0.0.1:28087/api/lift_height`（`DEFAULT_LIFT_HEIGHT_STATUS_URL` L25；要求 `offset_valid`，取 `hispeed_y_m`、`physical_height_m`、`lift_offset_m`）；`desired_physical_lift = target_height_m − robot_base_min_height_m`（默认 0.7，L71/L98）、`delta_lift = desired − physical_height_m`、`command_height = hispeed_y_m + delta_lift`（L100-104）；然后 **SSH 到 164（`DEFAULT_API_SSH_HOST`）运行 `cd /home/unitree/unitree_sdk2/build/bin && ./g1d_height_control <网卡> <command_height>`**（`_run_height_control` L216-227），要求输出含 `RESULT SUCCEEDED`；超时默认 30 s；取消/急停时 SSH 运行 `./g1d_simple_control <网卡> stop`（`stop` L194-213，`arm_task_node.py` L460 在 E-STOP 路径调用）。SSH 口令来自环境变量，仓库默认空。
+- 观察：样例载荷 `target_height_m = 0.38`，按上面公式减去默认 0.7 得 −0.32 m 的期望升降量；是否被截断，**我从代码里读不出来**（Q35 余项）。
+- **用户 2026-12-10 对 Q35 的答复【用户】**：`target_height_m` 是**桌面高度**；抓取或放置任务需要调整桌面高度时才传这个参数；**它是可选项，不是必填**。我对照 fd7c511 核对了“可选”：`target_height_m` 缺省时 `_height_adjust_before_pose_adjust` 直接返回，状态发 `stage="HEIGHT_ADJUST_SKIPPED"`、`error_message="no_target_height_m"`（L803-812；注意这是 `RUNNING` 状态里带 `error_message` 的**信息性**文字，消费方不能把它当失败）。**PICK 与 PLACE/RELEASE 都会读它**：`run_release` 同样先调用它（L865），区别是放置是非致命（`fatal=False`：失败只发 `HEIGHT_ADJUST_WARN` + `error_code` 后继续），抓取是致命（`TaskError("HEIGHT_ADJUST", …)`）。
+- **我对照代码的一个疑点（不阻塞，留给 C3-05 的 journal 数据）**：代码把它换算为 `desired_physical_lift = target_height_m − robot_base_min_height_m(0.7)`；桌面高度 0.38 m 会得到 −0.32 m，是否有下位机截断、`physical_height_m` 到底是“升降相对最低位的行程”还是别的，代码里读不出来。另：`HeightDriver.target_offset_m`（默认 −0.7，`--height-target-offset-m`）被存下来（L70、L83）但 `adjust_from_pick_height` 没有用它（换算只用 `robot_base_min_height_m`，L98）。
 - 对规范的影响：①外部接口的 `target_height_m` 带有“驱动升降”的副作用；②现场写执行器的路径不止 `arm_task_node → rt/lowcmd`：升降由 164 上的 SDK 二进制 `g1d_height_control` 直接发（不经 guardian）；③这与 Q10 的“本侧暂不涉及升降”前提不一致。
 
 ---
@@ -145,6 +147,12 @@
 - 仅 G1D：`perception/cloud_api.py` L99。`cloud_api.py` L301-313 `_left_cam_to_torso`：读 `cfg["active_result"]` → `doc["result"]["left"]["T_cam2base"]`（嵌套、全局 active 状态）。
 
 - **“纯视觉”对应的函数（用户 2026-12-10 指“同事那里计算视觉点坐标的算法”；我的判断，Q34）**：`DetectLocalize` 这条流水线，函数名与行号（RDP@safety/integration `src/robot_platform/perception/detect_localize.py`）：`acquire_points` L271（YOLO 四点 → 网格 → SGBM 深度）→ `calibrate` L395（RANSAC 平面、转 torso）→ `extract_center` L509（输出 `center_m`）；辅助 `_quad_grid_px` L29、`_homography_right_to_left` L66、`_robust_plane` L83、`_grid_reject` L121、`_center_from_grid_inliers` L149、`_sample_grid` L383；视差来自 `perception/stereo_match.py::StereoMatcher.match` L70。输入的“视觉点”是 18081 `/pose` 返回的 `point_adjustments.left_yolo/right_yolo.points_px`。**没有后端一次性入口**（调用方只有 `web/routes.py::_detect` 与前端）；两张图与四点之间无共享 frame id/时间戳；操作员级 3 mm 抬升保护在前端。
+
+- **质量信号盘点（2026-12-10，Q34；RDP@safety/integration `detect_localize.py` 全文读过）**：
+  - **已有的硬失败**（抛 `RuntimeError`，`out["ok"]=False`）：没有手眼；`/pose` 没有有效 JSON 或没有左/右目四点掩膜（L297-306）；任一目网格缺深度点超过 `MISS_MAX_FRAC = 0.2`（11×11 = 121 点，最多容许 24 个，L336-341）；有效点 < 3 或找不到平面（`_robust_plane` L92、L107）；贴平面后内点不足；内点 < 3 / 行或列跨度 < 2 / 网格拟合秩 < 9（`_center_from_grid_inliers` L169-185）。
+  - **软指标（已在 `meta` 里输出）**：`confidence`（YOLO）、`missing_left/right`、`plane_rms_mm`、`plane_max_mm`、`ransac_inliers`、`plane_kept*`（总点数 2×121 = 242）、`plane_dropped*`（`plane_off_plane` 离平面 > 20 mm、`plane_off_grid` 偏离网格 > 10 mm）、`center_fit{n_obs, fit_rms_mm, fit_max_mm, span_rows, span_cols}`。
+  - **没有质量闸门**：只要上面的硬失败没触发，`extract_center` 就给出 `center_m`，不看任何软指标。
+  - **算法会“自我修饰”残差**：`_grid_reject`（L121-141）反复剔掉残差最大的点，直到 `fit_max_mm ≤ 10`，**或只剩 6 个点为止**；`_center_from_grid_inliers` 只要求 ≥ 3 个观测、≥ 2 行、≥ 2 列就外推到格心 (5,5)。所以拟合残差几乎总是“好看”的（`fit_max_mm ≤ 10` 近乎由构造保证），真正的风险信号是**丢了多少点、还剩多少、行列跨度多大**。
 
 ---
 
@@ -253,6 +261,7 @@
 - **三者不是同一个点**：IK 目标点（Dex1 工具链接原点 + 任务空间偏置）、避障包络（`right_wrist_yaw_link` + 41 mm 安装）、平台 TCP（`right_wrist_yaw_link` + `tcp_m`）。→ 不一致清单 I-11、待确认项 Q33。
 - **用户 2026-12-10 对 Q33 的答复【用户】**：①“系统的 URDF 末端就是接触点”（部署线把 URDF 的 `right_dex1_tool_link` 当 IK 的末端点，不另加 TCP 偏置）；②同事平台是**手动标注末端偏移**（平台 TCP `tcp_m` 是人工标注）；③重力补偿同事侧有做（平台有按末端命名的载荷文件，见上），用户自己验证过，**还没放进系统**。
 - **用户随后确认的事实【用户】**：**现场装的是平台的 `弯折下探吸盘` 模型；吸盘中心比 URDF 里那个点（`right_dex1_tool_link`）低约 0.11 m。** 这与上面第①条字面上不一致：我按后一条（具体、可量化）写，把第①条理解为“部署线把 URDF 点当作 IK 的末端点”，而**不是**“URDF 点就是吸盘中心”。若这个理解不对，请指出（Q33）。
+- **用户 2026-12-10 对 Q33 余项的答复【用户】**：这 0.11 m 是**人工在外部补偿**的（人工操作，软件里没有）；不用过度担心，因为用平台标记末端时都会带上这个偏移。→ 规范据此写：部署线 profile 的 `tcp_m = 0` 必须附注“吸盘中心与 `right_dex1_tool_link` 的差由人工在外部补偿，软件不补偿”；统一 IK 以后改用 `(tool_link, tcp_m)` 时，吸盘 profile 的 `tcp_m` 才是软件里的权威来源，不能拿部署线的零偏置当吸盘中心。
 - **我的粗算与它吻合**：VAC URDF（`g1_d.urdf`，与 Box 同哈希前缀 `ca41e0e4`）里 `right_wrist_yaw_link → right_dex1_tool_link` 由三个固定关节串成：(0.0415, 0, 0)、(0.155, 0, 0)、(0.03677, 0, −0.03677) 并带 45° 俯仰，合成后工具点在腕系 ≈ (0.233, 0, −0.037) m（距腕 0.236 m）；平台模型的 `吸盘中心落点` 按 `mount` 粗略套进腕系 ≈ (0.210, 0.043, −0.140) m，两点相差约 0.11 m（腕系分量 ≈ (−0.023, +0.043, −0.103) m，以向下为主）。用户确认了“约 0.11 m、更低”这个量级；工具模型 JSON 的坐标系约定我仍没有读 `calib/tcp.py`/`tool_geom` 确认，所以**方向分量只作参考**。
 - **0.11 m 在部署线里由谁补偿？目前没有找到**（fd7c511）：IK 的 `suction_tcp_offset_local = (0,0,0)`；`planning/pick_config.py` 里 `FINAL_TARGET_X_OFFSET = 0.0`、`BASE_TARGET_Z_OFFSET = 0.0`、两个标签（`XiongMao`、`Xizi_Liqun`）的 `offset_mm` 都是零，`PREGRASP_OFFSET = 0.05`、`LIFT_OFFSET = 0.08`、`STARTUP_TARGET_Z_OFFSET = 0.17`，没有一个接近 0.11 m；`target_height_m` 不是末端偏置（它驱动升降，见 §1.6）。现场启动命令带 `--use-axis-line-startup2-to-grasp --axis-line-cartesian-step 0.01 --axis-line-max-joint-step 0.3 --axis-line-pos-tol 0.02`（沿接近轴 1 cm 步进，容差 2 cm），18081 的 `/xyz` 点本身如何定义（是否已含偏移）也还没核对。→ 待你说明，规范先如实写“补偿方式未知”。
 ---
