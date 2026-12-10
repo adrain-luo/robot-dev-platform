@@ -74,6 +74,13 @@
 
 `tests/test_arm_side_interface.py`（VAC@deployed/body-watch，240 行，已读）：用 `sys.modules` **桩模块**（numpy、`execution.*`、`hal.*`、`skills.pick_task`、`planning.*` 等）在不装 rclpy/numpy 的情况下导入 `node.arm_task_node`，再用 `ArmTaskNode.__new__(ArmTaskNode)` 直接调 `parse_request`，并断言 `json_status(...)` 输出的 `arm_side`、`vision_request/vision_result`；覆盖 `arm_side` 取值/大小写/非法值、旧 JSON 兼容、`vision` 嵌套与平铺别名、`manual` 模式需 `yolo_model`、既有 phase 仍可解析。它的 PICK 示例命令是 `{"task_id":"task_0001","phase":"PICK","target_object":"XiongMao"}`。→ `conformance/` 草稿可直接沿用这套“桩 + `parse_request` + `json_status`”的做法，不需要 ROS2 环境。`web_console/` 的命令同样使用 `target_object`。
 
+### 1.6 `target_height_m` 会驱动升降立柱（VAC@fd7c511，用户贴的 PICK 载荷里有这个字段）
+
+- `parse_request` 读 `target_height_m`（顶层，或 `params.target_height_m`；必须有限数，L337-345）。`run_pick` 里 `_height_adjust_before_pose_adjust(request)` **无条件调用**（`node/arm_task_node.py` L556），它在 `target_height_m is None` 时跳过（L803-810），否则调用 `HeightDriver.adjust_from_pick_height`（L817）。现场启动命令里的 `--skip-base-adjust` 只影响其后的 base adjust（L557），**不跳过高度调整**。
+- `hal/height_driver.py`：读 `http://127.0.0.1:28087/api/lift_height`（`DEFAULT_LIFT_HEIGHT_STATUS_URL` L25；要求 `offset_valid`，取 `hispeed_y_m`、`physical_height_m`、`lift_offset_m`）；`desired_physical_lift = target_height_m − robot_base_min_height_m`（默认 0.7，L65/L100）、`delta_lift = desired − physical_height_m`、`command_height = hispeed_y_m + delta_lift`（L100-104）；然后 **SSH 到 164（`DEFAULT_API_SSH_HOST`）运行 `cd /home/unitree/unitree_sdk2/build/bin && ./g1d_height_control <网卡> <command_height>`**（`_run_height_control` L216-227），要求输出含 `RESULT SUCCEEDED`；超时默认 30 s；取消/急停时 SSH 运行 `./g1d_simple_control <网卡> stop`（`stop` L194-213，`arm_task_node.py` L460 在 E-STOP 路径调用）。SSH 口令来自环境变量，仓库默认空。
+- 观察：样例载荷 `target_height_m = 0.38`，按上面公式减去默认 0.7 得 −0.32 m 的期望升降量；这个字段的物理含义（物体高度？升降目标？）和是否被截断，**我从代码里读不出来**（Q35）。
+- 对规范的影响：①外部接口的 `target_height_m` 带有“驱动升降”的副作用；②现场写执行器的路径不止 `arm_task_node → rt/lowcmd`：升降由 164 上的 SDK 二进制 `g1d_height_control` 直接发（不经 guardian）；③这与 Q10 的“本侧暂不涉及升降”前提不一致。
+
 ---
 
 ## 2. 感知（Localizer，范围 B + §6）
@@ -244,9 +251,10 @@
 - **定义 2，避障碰撞模型（g1-kinematics，tool=`bent_suction`）**：去掉 `right_dex1_*` 三个连杆，在 `right_wrist_yaw_link` 上接 `right_tool_link`，安装 41 mm、rpy（−90°, 0, 90°）；包络 = 平台 `tool_segments` 的 24 段 STL 凸包 + 手补吸盘方块（75 × 75 × 35 mm）共 25 段；比旧夹爪往下多伸 10 cm 以上；安装位置与包络来自平台模型、没有实测核对，写在 profile 的 `unverified_geometry`（README）。
 - **定义 3，平台（RDP）**：TCP 是 `(right_wrist_yaw_link, tcp_m)`。末端模型文件在 RDP@main `instances/bwt-g1d1/calib/tool_models/弯折下探吸盘.json`（`saved_at 2026-11-27`，`mount.xyz_mm [41,0,0]`、`rpy_deg [-90,0,90]`、`axis "-Z"`，质量 0.2493 kg；`boxes[0]` 名“吸盘”，`tcp` 字段值为“吸盘中心落点”，`center_mm [43.26, 139.5, -168.947]`——JSON 没有注明坐标系，我没有展开解读）。同一实例下还有多份载荷文件：`calib/payloads/右手打印吸盘20261112.json`、`右手弯折下沉白手.json`、`白爪内弯20261112.json`、`G1D右手1线.json` 等，说明平台已经按“末端 = 一份可命名的配置”在管理多种末端。
 - **三者不是同一个点**：IK 目标点（Dex1 工具链接原点 + 任务空间偏置）、避障包络（`right_wrist_yaw_link` + 41 mm 安装）、平台 TCP（`right_wrist_yaw_link` + `tcp_m`）。→ 不一致清单 I-11、待确认项 Q33。
-- **用户 2026-12-10 对 Q33 的答复【用户】**：①“系统的 URDF 末端就是接触点”（即部署线以 URDF 的 `right_dex1_tool_link` 当吸盘接触点，不另加 TCP 偏置）；②同事平台是**手动标注末端偏移**（即平台 TCP `tcp_m` 是人工标注）；③重力补偿同事侧有做（平台有按末端命名的载荷文件，见上），用户自己验证过，**还没放进系统**。
-- **我的粗略交叉核对（只是提示，不作为结论）**：VAC URDF（`g1_d.urdf`，与 Box 同哈希前缀 `ca41e0e4`）里 `right_wrist_yaw_link → right_dex1_tool_link` 由三个固定关节串成：(0.0415, 0, 0)、(0.155, 0, 0)、(0.03677, 0, −0.03677) 并带 45° 俯仰，合成后工具点在腕系 ≈ (0.233, 0, −0.037) m，距腕 0.236 m。把平台吸盘模型的 `吸盘中心落点` 按 `mount`（41 mm、rpy −90°/0/90°）粗略套进腕系，得到 ≈ (0.210, 0.043, −0.140) m，与 URDF 工具点相差约 0.11 m，数量级与 g1-kinematics README 说的“新末端比旧夹爪往下多伸 10 cm 以上”相符。**但工具模型 JSON 的坐标系约定（`axis`、`spin_deg`、`tilt_deg`、`boxes` 的坐标系）我没有读 `calib/tcp.py` / `tool_geom` 去确认**，所以这个 0.11 m 只能当“值得对一下”的提示，与用户的答复并不矛盾也不能证实。见 Q33 余项。
-
+- **用户 2026-12-10 对 Q33 的答复【用户】**：①“系统的 URDF 末端就是接触点”（部署线把 URDF 的 `right_dex1_tool_link` 当 IK 的末端点，不另加 TCP 偏置）；②同事平台是**手动标注末端偏移**（平台 TCP `tcp_m` 是人工标注）；③重力补偿同事侧有做（平台有按末端命名的载荷文件，见上），用户自己验证过，**还没放进系统**。
+- **用户随后确认的事实【用户】**：**现场装的是平台的 `弯折下探吸盘` 模型；吸盘中心比 URDF 里那个点（`right_dex1_tool_link`）低约 0.11 m。** 这与上面第①条字面上不一致：我按后一条（具体、可量化）写，把第①条理解为“部署线把 URDF 点当作 IK 的末端点”，而**不是**“URDF 点就是吸盘中心”。若这个理解不对，请指出（Q33）。
+- **我的粗算与它吻合**：VAC URDF（`g1_d.urdf`，与 Box 同哈希前缀 `ca41e0e4`）里 `right_wrist_yaw_link → right_dex1_tool_link` 由三个固定关节串成：(0.0415, 0, 0)、(0.155, 0, 0)、(0.03677, 0, −0.03677) 并带 45° 俯仰，合成后工具点在腕系 ≈ (0.233, 0, −0.037) m（距腕 0.236 m）；平台模型的 `吸盘中心落点` 按 `mount` 粗略套进腕系 ≈ (0.210, 0.043, −0.140) m，两点相差约 0.11 m（腕系分量 ≈ (−0.023, +0.043, −0.103) m，以向下为主）。用户确认了“约 0.11 m、更低”这个量级；工具模型 JSON 的坐标系约定我仍没有读 `calib/tcp.py`/`tool_geom` 确认，所以**方向分量只作参考**。
+- **0.11 m 在部署线里由谁补偿？目前没有找到**（fd7c511）：IK 的 `suction_tcp_offset_local = (0,0,0)`；`planning/pick_config.py` 里 `FINAL_TARGET_X_OFFSET = 0.0`、`BASE_TARGET_Z_OFFSET = 0.0`、两个标签（`XiongMao`、`Xizi_Liqun`）的 `offset_mm` 都是零，`PREGRASP_OFFSET = 0.05`、`LIFT_OFFSET = 0.08`、`STARTUP_TARGET_Z_OFFSET = 0.17`，没有一个接近 0.11 m；`target_height_m` 不是末端偏置（它驱动升降，见 §1.6）。现场启动命令带 `--use-axis-line-startup2-to-grasp --axis-line-cartesian-step 0.01 --axis-line-max-joint-step 0.3 --axis-line-pos-tol 0.02`（沿接近轴 1 cm 步进，容差 2 cm），18081 的 `/xyz` 点本身如何定义（是否已含偏移）也还没核对。→ 待你说明，规范先如实写“补偿方式未知”。
 ---
 
 ## 7. 技能层 ArmPort（只记录，不重设计）

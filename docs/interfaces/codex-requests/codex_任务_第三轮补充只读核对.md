@@ -21,7 +21,7 @@
 
 背景：用户说作业平台“完全按说明发”，并且“发布记录可查”。第一轮在日志里没找到任何作业平台请求，所以请找到这个“发布记录”到底存在哪里。
 
-1. **找位置**（先只列名字、大小、mtime，不开文件）：Box 与 164 上，名字或路径里带 `publish`、`release`、`record`、`history`、`task_log`、`task_command`、`command_log`、`jobs` 的文件、目录、sqlite / jsonl / csv；`arm_web_console.py`（18090）读写的数据目录；`journalctl -u vision-arm-control-refactor`（只读，限最近 7 天，按 `target_object|language_instruction|"phase"|task_id` 过滤）；第二轮 C2-05 已经列过的日志位置不用重做，把它的结论引用过来即可。
+1. **找位置**（先只列名字、大小、mtime，不开文件）：Box 与 164 上，名字或路径里带 `publish`、`release`、`record`、`history`、`task_log`、`task_command`、`command_log`、`jobs` 的文件、目录、sqlite / jsonl / csv；`arm_web_console.py`（18090）读写的数据目录；`journalctl -u vision-arm-control-refactor`（只读，限最近 7 天，按 `target_object|language_instruction|"phase"|task_id|\[height_driver\]|height_adjust` 过滤；`[height_driver]` 那几行打印真实的 `target_height_m`，等于有人实际发过 PICK 的证据）；第二轮 C2-05 已经列过的日志位置不用重做，把它的结论引用过来即可。
 2. **如果记录不在这两台机器上**（例如在作业平台自己的服务器上）：直接写“不在本机，需要用户提供访问或导出”，说明大概在哪里（根据 web console 的配置/代码能看出来的话），**不要**去要凭据，也不要去连别的机器。
 3. **找到了就给样本**，脱敏后给**原文**（保持 JSON 原样，不要重排、不要翻译、不要“修正”）：
    - 最近一条 `PICK`、一条 `PLACE`、一条 `RESET`（以及有没有 `RECOVER`、`E_STOP`、`RESUME_HOME` 等其他 phase，各给一条）；
@@ -56,6 +56,16 @@
 2. 它的监听地址是 `127.0.0.1` 还是 `0.0.0.0`；有没有鉴权（只读代码判断，不要请求它）。
 3. 代码里 `/api/v1/command` 接受哪些命令名（给文件与行号；不要调用）。
 4. 它会不会写 `rt/lowcmd` 或 `rt/arm_sdk`（`grep -n 'lowcmd\|arm_sdk\|ChannelPublisher'`，给文件与行号；有没有都要写）。
+
+
+## C3-05（P1）升降路径的现场只读事实（Q35）
+
+背景：PICK 带 `target_height_m` 时，节点会读 `http://127.0.0.1:28087/api/lift_height`，再 SSH 到 164 运行 `/home/unitree/unitree_sdk2/build/bin/g1d_height_control <网卡> <高度>`；取消/急停时运行 `g1d_simple_control <网卡> stop`（VAC `hal/height_driver.py`）。**本项不执行、不调用其中任何一个，也不请求 28087。**
+
+1. 164（Box 上也看一眼）：`ss -ltnp | grep -E ':28087\b'`（谁在听、哪个进程与用户）；对应的 systemd unit 名、`ExecStart`、`WorkingDirectory`（脱敏）；那份代码是不是 git 仓库（`rev-parse HEAD`、`status --short`）。
+2. 164 的 `/home/unitree/unitree_sdk2/build/bin/`：`g1d_height_control`、`g1d_simple_control` 是否存在——只看文件信息（字节数、mtime、sha256、`ls -l`），**不要执行，也不要加 `--help`**。同一棵目录里有没有它们的源码（`find /home/unitree/unitree_sdk2 -maxdepth 4 \( -name 'g1d_height_control*' -o -name 'g1d_simple_control*' \)`）；有源码就 `grep -n 'rt/lowcmd\|rt/arm_sdk\|ChannelPublisher\|lift\|height'`，给文件与行号。
+3. Box 的 journal（限最近 14 天）：含 `[height_driver]`、`[arm_task_node_refactor][height_adjust` 的行（脱敏，给原文；超过 20 行就给总数加最早/最近各 5 行）。这些行打印真实的 `target_height_m`、`current_physical_height_m`、`command_height_m`。
+4. 现场启动命令里有没有 `--height-*`、`--robot-base-min-height-m`、`--lift-height-status-url`（第一轮给过命令，一行确认即可）。
 
 ---
 
