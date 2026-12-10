@@ -13,6 +13,7 @@
 | D3 | class id 不同没关系；视觉侧有动态路由，按实际名称自动配置，测试页面也配了 | 同意，Q15 基本关闭：规范里**标签 = 路由配置给出的名称字符串，`model_id` 同带，`model_class_id` 只作调试字段**，不写 id 对照表，也不在规范里硬编码标签集合。唯一的提醒见 Q15 |
 | D4 | 手眼文件格式、路径可请 Codex 单独查实际使用 | 已写成 Codex 任务 C-01/C-02（只读）。结论回来前，规范里相关处标「未在 Box 核对」 |
 | D5 | 不确定的整理出来、需求传 Git、Codex 实机排查 | 本文 §2 把待确认项分成三类（你来定 / 交 Codex / 我继续纸面推进）；Codex 任务单在 `codex-requests/`。**推送到哪个仓库/分支见 Q25** |
+| D6 | Q24 批注：PICK 可以“通过是否输入可选 language 语言指令来区分”，或者我来提议 | 采纳为**默认判别方式**：只给 `language_instruction`（没有 `target_object`）→ VLA，其余 → `vision_ik`。另外补两条护栏（显式 `strategy` 可覆盖；两个字段都给时保持现行行为），原因见 Q24。Q24 改为“待你确认最终规则”，不再是开放题 |
 
 ### 0.1 Codex 第一轮现场核对的结果（2026-12-10）
 
@@ -117,7 +118,7 @@ flowchart LR
 | Q21 | YOLO 权威仓库 | 事实已齐（F6：现场=上游旧提交+本地改动）；归 Q29 | |
 | Q22 | 测试计划授权与归档 | **你定** | |
 | Q23 | 未读范围 | **部分完成** | `技能层_设计.md`、`test_arm_side_interface.py` 已读；`architecture-review.md`（628 行）不读，除非你要；g1-kinematics 见 Q16 |
-| Q24 | **PICK 策略切换器的形态** | **你定**（新增） | |
+| Q24 | **PICK 策略切换器的形态** | **已答复（D6），待你确认最终规则**：按 `language_instruction` 是否出现来区分，加显式 `strategy` 覆盖 | 受 Q31 影响：作业平台是否仍在发 `language_instruction`（旧字段名） |
 | Q25 | **需求传 Git：推到哪里** | **你定**（新增） | |
 | Q26 | **stereo_grid 现场是否用于生产抓取** | **你定**（新增） | 现场没有 robot-dev-platform 进程（F5）→ 至少现场未用 |
 | Q27 | **规范“现状”用哪个版本** | **你定**（新增） | F1 |
@@ -132,13 +133,21 @@ flowchart LR
 **Q24 PICK 策略（路径/方案）切换器怎么设计？**（新增，来自 D2）
 - 问题：期望 PICK 能在“视觉 + IK”与“VLA”等方案间切换。切换位放在哪、叫什么、默认什么、未实现时怎么回？
 - 影响：外部接口的字段集合；技能层里是否需要“策略注册表”；一致性测试的期望值；VLA 方案若接入，必须与现有方案走**同一个手臂出口**（租约/ArmPort），否则会破坏“一机一写者”。
-- 你的推荐：
-  1. 请求顶层加**可选**字符串 `strategy`，缺省 `vision_ik`（= 现状，行为不变）；
-  2. docx 原有的 `language_instruction` 保留为**VLA 策略的自然语言指令**（可选，仅 `strategy=vla` 时使用，其余策略忽略），与 docx 原意一致，也不和 `target_object` 冲突；
-  3. 未知或当前部署未实现的策略 → `REJECTED` + `error_code=UNSUPPORTED_STRATEGY`（与现有 `UNSUPPORTED_TASK` 同风格）；
-  4. 状态里**加性可选**回显 `strategy`；
-  5. 所有策略共同遵守：只经 `ArmPort`/租约下发；任何退出路径都留下保持；不绕过速度/加速度/位置限；E-STOP/PAUSE 不能被策略覆盖；
-  6. 本轮只写接口，不写 VLA 实现；当前部署只有 `vision_ik`。切换点放节点分发层（`skills/pick_task.py` 之上），不改 `ArmPort`。
+- 你的答复（2026-12-10 批注，D6）：可以通过**是否输入可选的 language 语言指令**来区分，或者由我提议。
+- 我对“只看有没有 `language_instruction`”的评估：方向可行，也不用新增字段，和 docx 原意一致。需要补护栏的地方有三处：
+  - **旧字段名冲突**：`language_instruction` 在旧版里就是 YOLO label（SFY@main `arm_task_node.py` L498；docx 也是这个含义）。如果作业平台现在还在同时发 `target_object` 和 `language_instruction`（旧字段名没清掉），单看“有没有”会把本该走视觉的 PICK 误判成 VLA。现行部署线只读 `target_object`，忽略 `language_instruction`（inventory §1）。Q31 的真实载荷能确认这一点。
+  - **隐式切换到另一条执行路径**：VLA 脚本自己写 `rt/lowcmd`（F7），换路径时必须看得见、可强制。所以要有显式字段，状态里要回显实际用了哪个策略。
+  - **VLA 将来可能也要目标物**：不能排除“语言指令 + `target_object`”同时存在的合法 VLA 请求。
+- 推荐的最终规则（按优先级，一条一条往下判）：
+  1. **显式 `strategy`（可选，字符串，取值 `vision_ik` | `vla`）出现 → 以它为准**；
+  2. 否则看字段：`language_instruction` 非空**且** `target_object` 为空 → `vla`；
+  3. 其余情况 → `vision_ik`（= 现状；两个字段都给时 `language_instruction` 照旧被忽略，旧载荷行为不变）；
+  4. `strategy=vla` 但没有 `language_instruction` → `REJECTED` + `error_code=MISSING_LANGUAGE_INSTRUCTION`；`strategy=vision_ik` 时忽略 `language_instruction`；
+  5. 未知或当前部署没实现的策略 → `REJECTED` + `error_code=UNSUPPORTED_STRATEGY`（与现有 `UNSUPPORTED_TASK` 同风格）。**不得悄悄退回 `vision_ik`**：请求的是 A 方法，真机上却执行了 B 方法；
+  6. 状态里**加性可选**回显实际生效的 `strategy`（包括缺省推出来的），调用方能看到到底走了哪条；
+  7. 所有策略共同遵守：只经 `ArmPort`/租约下发；任何退出路径都留下保持；不绕过速度/加速度/位置限；E-STOP/PAUSE 不能被策略覆盖；VLA 不能继续自己直写 `rt/lowcmd`（F7）：要么改走 ArmPort/租约，要么与 `vision_ik` 进程级互斥，二选一留到 VLA 真正接入时再定，规范只写这条约束；
+  8. 本轮只写接口，不写 VLA 实现；当前部署只有 `vision_ik`。注意：**现行代码还不识别 `strategy`**（VAC 两棵部署树 grep `language_instruction` 都是 0 命中，请求里多出的字段被忽略），所以上述规则是目标接口；规范里对现场（fd7c511）和 body-watch 都标“待实现”，实现前发 `strategy=vla` 不会被拒绝，只会被当成普通 PICK。切换点放节点分发层（`skills/pick_task.py` 之上），不改 `ArmPort`。
+- 要你确认的只有两点：①规则 2 和 3（只给语言指令 = VLA，两个都给 = 视觉）你是否同意；②Q31 里贴出来的作业平台载荷是否还带 `language_instruction`。如果平台已经完全不发旧字段，规则 3 可以收紧成“两个都给 → `REJECTED`（歧义）”，请求更不容易被误解。
 
 **Q25 “需求传 Git”：Codex 任务单和这套文档推到哪里？**（新增）
 - 问题：你们现有的 Codex 任务单放在 VAC 的 `docs/codex_*.md`；规范文档按原任务放在 robot-dev-platform 本地草稿分支。原任务要求“不 push、不开 PR”，你这次说“需求传 Git”，我没有直接推。
