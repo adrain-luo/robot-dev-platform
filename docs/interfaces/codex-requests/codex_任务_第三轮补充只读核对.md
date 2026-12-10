@@ -1,0 +1,64 @@
+# Codex 任务（第三轮）：作业平台载荷样本、“现状”版本补证、避障包与吸盘服务
+
+> 来源：用户 2026-12-10 对待确认项的第二批答复（`outline-and-open-items.md` §0.2）。其中 Q27（规范“现状”写哪一版，请你查）和 Q31（作业平台实际发的 JSON，请你给，发布记录可查）是交给你的；C3-03、C3-04 是我读完 `g1-kinematics` 之后新增的两件小事。
+> 编写日期：2026-12-10。第一轮任务单与全部边界仍然有效（见 `codex_任务_接口规范实机只读核对.md`「严格范围边界」），第二轮的边界也一样；本轮没有新增任何授权，只多两条只读细则（见下）。
+> 如果第二轮还没做完：先把第二轮的 P0（C2-01、C2-02、C2-03）做完，再做本轮的 C3-01、C3-02；其余按任务单顺序。
+
+## 严格范围边界（与前两轮相同，重申；加两条细则）
+
+**只做**：只读的文件、进程、git、配置、日志检查；`GET /health`、`GET /config/model_router`。
+**不做**：启动/停止/重启任何进程；发运动指令；发布或**订阅**ROS 话题；调用 18084 / **18086**；碰 `rt/lowcmd`；改网络/DDS 参数；修改、上传、删除任何文件；在部署目录执行 `git checkout / pull / fetch / reset / stash`；调用 `GET /xyz`、`POST /pose`（仍未授权）；`PATCH /config/model_router`。部署目录里查 git 一律 `git --no-optional-locks`。
+**脱敏**：口令、token、私钥、SSH 口令、凭据默认值一律写成 `***`，不得写入回填文件或提交。
+**本轮两条细则**：
+1. **数据库只读打开**：如果“发布记录”是 sqlite 之类的数据库，只能用只读方式打开（例如 `sqlite3 -readonly`）并且只做 `SELECT`；不能保证只读就停下来问我。不要拷贝、不要导出整库。
+2. **不导入 Python 模块来“试试装没装”**：检查包是否安装用 `pip list` / `pip show` / `dpkg -l` 或看文件，**不要** `python3 -c "import ..."`。读 `/proc/<pid>/environ` 时只摘出键名在 `G1_` 开头或名为 `*_PATH` 的变量，其余一律不记录。
+
+---
+
+## C3-01（P0）作业平台实际发来的命令样本（Q31）
+
+背景：用户说作业平台“完全按说明发”，并且“发布记录可查”。第一轮在日志里没找到任何作业平台请求，所以请找到这个“发布记录”到底存在哪里。
+
+1. **找位置**（先只列名字、大小、mtime，不开文件）：Box 与 164 上，名字或路径里带 `publish`、`release`、`record`、`history`、`task_log`、`task_command`、`command_log`、`jobs` 的文件、目录、sqlite / jsonl / csv；`arm_web_console.py`（18090）读写的数据目录；`journalctl -u vision-arm-control-refactor`（只读，限最近 7 天，按 `target_object|language_instruction|"phase"|task_id` 过滤）；第二轮 C2-05 已经列过的日志位置不用重做，把它的结论引用过来即可。
+2. **如果记录不在这两台机器上**（例如在作业平台自己的服务器上）：直接写“不在本机，需要用户提供访问或导出”，说明大概在哪里（根据 web console 的配置/代码能看出来的话），**不要**去要凭据，也不要去连别的机器。
+3. **找到了就给样本**，脱敏后给**原文**（保持 JSON 原样，不要重排、不要翻译、不要“修正”）：
+   - 最近一条 `PICK`、一条 `PLACE`、一条 `RESET`（以及有没有 `RECOVER`、`E_STOP`、`RESUME_HOME` 等其他 phase，各给一条）；
+   - 每条旁边附：它的时间、来源（哪个文件/哪个记录）、对应的状态回包原文（`/arm_control/task_status` 的 JSON，如果记录里有）。
+4. **统计**（对你能看到的全部记录，不是只看最近的）：记录总数与时间范围；出现过的 `phase` 取值及个数；`target_object` 与 `language_instruction` 各自**是否出现过**、出现过多少次、有哪些不同取值（脱敏后）；`strategy`、`vision`、`params`、`arm_side` 是否出现过；有没有同时带 `target_object` 和 `language_instruction` 的记录。
+5. 找不到的就写“未核对（原因）”。**不要为了找样本去订阅话题或调用任何接口。**
+
+> 这一项很重要的原因：如果平台实际发的是旧文档里的 `language_instruction`（没有 `target_object`），那现场节点（只认 `target_object`）根本不会工作；反过来如果两个字段都有，我们在接口里怎么区分 PICK 的“视觉 + IK”与“VLA”就要据此定。请如实给原文，不要替我们判断。
+
+## C3-02（P0）“现状”版本补证（Q27）
+
+目的：规范里“现场”一列的内容全部来自你的现场核对。第二轮 C2-01 给全目录清单；这里补另外三件事。
+
+1. **部署元数据**：Box 上部署目录与上一级目录里，有没有记录“这份代码从哪来”的文件（名字含 `VERSION`、`DEPLOYED`、`BUILD`、`COMMIT`、`SYNC`、`MANIFEST`、`.git` 的元数据文件）。只列名字、大小、mtime；小于 4 KB 的文本文件给内容（脱敏）。
+2. **别的副本**：`/home/robot/` 一级目录下**所有**目录的名字、大小（`du -sh`）、mtime；对其中是 git 仓库的，`git --no-optional-locks -C <dir> rev-parse HEAD` 和 `branch --show-current`（若有）。重点看有没有第二份 `vision_arm_control*`、有没有 `yx/` 目录（第一轮里启动脚本引用过 `/home/robot/yx/calib/result/hand_eye/`），有没有备份/旧版本目录。
+3. **多台 Box 的线索**：我在仓库里看到提交说明写的是“Sync to the refactor deployed on the Boxes”（复数）。请只读检查：Box 上的部署说明、`deploy/` 下的文件、`~/.ssh/config` 与 `/etc/hosts` 里的**主机别名与地址**（只给别名和 IP，不给用户名、密钥路径之外的任何东西，口令、私钥内容一律不碰）。目的是知道“现场有几台、各叫什么”，**不要登录任何其他机器**。
+
+## C3-03（P1）`g1-kinematics` 与避障在现场的实际状态
+
+背景：我读完了 `adrain-luo/g1-kinematics`。部署树里它由 `--g1-kinematics-path` 或 `$G1_KINEMATICS_PATH` 指定，而且**不固定分支和提交**；现场启动命令里没有 `--workspace-obstacles`。
+
+1. Box 与 164：有没有 `g1_kinematics` 目录或安装（`pip list | grep -i -E 'kinemat|pinocchio|coal|ompl'`；`find /home /opt -maxdepth 5 -type d -name 'g1_kinematics*' 2>/dev/null`；不要导入）。有就给路径、`git --no-optional-locks -C <repo> rev-parse HEAD` 与 `branch --show-current`、`status --short`。
+2. 服务单元里有没有 `G1_KINEMATICS_PATH`、`G1_SNAPSHOT_DIR`（`systemctl show vision-arm-control-refactor -p Environment`，以及 `/proc/<pid>/environ` 里键名以 `G1_` 开头的变量，只给键名与值，值是路径就给路径）。
+3. 现场启动命令里是否真的没有 `--workspace-obstacles`、`--arm-backend`（第一轮已经给过实际命令，这里只要一行确认）。
+4. 有没有 `g1_commissioning.json` 或 `robot_models/` 目录、`production_snapshot` 目录（只列路径与 mtime）。
+
+## C3-04（P1）吸盘真空服务（18080）
+
+背景：部署线的吸盘动作走本地 HTTP `127.0.0.1:18080/api/v1/command|status`（VAC `planning/pick_config.py` L39-40）。用户确认现场末端是吸盘。
+
+1. Box 与 164：`ss -ltnp | grep -E ':18080\b'`（谁在听、哪个进程、哪个用户）；对应的 systemd unit 名、`ExecStart`、`WorkingDirectory`、`Environment`（脱敏）；那份代码是不是 git 仓库（`rev-parse HEAD`、`status --short`）。
+2. 它的监听地址是 `127.0.0.1` 还是 `0.0.0.0`；有没有鉴权（只读代码判断，不要请求它）。
+3. 代码里 `/api/v1/command` 接受哪些命令名（给文件与行号；不要调用）。
+4. 它会不会写 `rt/lowcmd` 或 `rt/arm_sdk`（`grep -n 'lowcmd\|arm_sdk\|ChannelPublisher'`，给文件与行号；有没有都要写）。
+
+---
+
+## 回报要求
+
+与前两轮相同：每项给出 **机器｜时间｜命令｜原始输出摘要（已脱敏）｜结论一行**；结论只能是 **已核对（附证据）**、**与基线不同（附差异）**、**未核对（附原因）**；不能确认就写“未核对”。新文件写到 `docs/interfaces/onbox-findings/`，提交到**同一个分支** `draft/interface-spec-onbox-findings`（不要新开分支、不要开 PR、不要动其他分支）。
+
+**完成判据**：C3-01、C3-02 都有结论（C3-01 找不到记录时，写清楚“记录不在本机”或“本机没有”也算有结论）。需要授权的事先问，不要自行判断。

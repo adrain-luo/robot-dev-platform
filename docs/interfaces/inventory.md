@@ -174,7 +174,7 @@
 ### 5.1 VAC@deployed/body-watch（外部依赖 `g1_kinematics`）
 
 - `planning/avoidance_check.py`：`AvoidancePathCheck` L63-111（`__call__(path) -> None | reason`、`detour`、`watch`）、`BodyWatch` L114-144、`WATCH_PERIOD_S = 0.04` L30、`_NO_ROUTE_CODES` L32、`NoDetour` L35。
-- 依赖外部仓库 `adrain-luo/g1-kinematics`（AvoidancePlanner：盒子 + 机身凸包，OMPL RRT-Connect；“adopted 2026-12-04”）——**不在你列的四个仓库内，本轮未读**（Q16）。
+- 依赖外部仓库 `adrain-luo/g1-kinematics`（AvoidancePlanner：盒子 + 机身凸包，OMPL RRT-Connect；“adopted 2026-12-04”）——不在最初列的四个仓库内；**2026-12-10 已按 Q16 补读，见 §5.3**。
 - 障碍输入 `planning/workspace_obstacles.py`：JSON `schema_version 1`，`frame`（如 `AGV_link`），`boxes[{name, center_m, size_m, frame?}]`；注释写明“owner decided 2026-12-07: fixed boxes, not perception output”（L3-5）。
 - 开关：仅在 `--workspace-obstacles` 给出时启用路径检查（`arm_task_node.py` L259、L973-982）；执行器在启用后失败走 `COLLISION_CHECK_FAILED` 等错误码（§1.3）。
 - 语义（`docs/技能层_设计.md` 步骤 C，VAC@deployed/body-watch）：障碍物用工作空间里固定的方块（负责人 2026-12-07 定）；**默认关**（给了 `--workspace-obstacles` 才开）；开了以后：**过渡动作被挡就绕行**（负责人 2026-12-08 定），**其他动作被挡就拒绝**。
@@ -186,6 +186,18 @@
 - `collision/planner.py`（RRT-Connect + shortcut / OMPL）、`model.py`、`coal_model.py`、`tool_geom.py`、`geometry.py`、`setup.py`；每连杆胶囊 `robots/g1d/collision.json`（`tools/fit_collision.py` 生成，2026-11-17）。
 - 障碍表示：`torso_link` 系体素占据栅格，米；来源 `SRC_LIDAR=1`、`SRC_CAMERA=2`（`perception/obstacles.py` L1-6），`obstacle_engine.py`、`obstacle_api.py`、`lidar*.py`、`perception_worker.py`（子进程）。
 - 不是安全功能：RDP@safety/integration `CLAUDE.md` L19 明写“碰撞检查不是安全功能（不稳定、客户现场关闭）；安全功能是位置、速度、加速度限”；`GoalRequest.check` 与 `external` 字段在契约里（`external` 取 `True/False/"touch"`）。
+
+### 5.3 `adrain-luo/g1-kinematics`（只读盘点，2026-12-10，Q16 已按推荐执行；浅克隆，只看了下面列的分支）
+
+- **分支**：`main`@f504ebe（2026-12-04，只有 README、`.gitattributes`、`.gitignore`，**没有代码**）；代码在特性分支：`feat/avoidance`@b3a3954（12-04）、`feat/tool-overlay`@e51f0c1（12-04）、`feat/passive-feedback`@0c084b3（12-08）、`feat/drift-allowances`@0aedb62（12-09；文件清单是前几个的超集，多 `avoidance/drift.py`）。下面除特别注明外，行号来自 `g1-kinematics@feat/drift-allowances`。
+- **VAC 怎么用它**：`planning/avoidance_check.py` L43-60 `import_g1_kinematics(path)` 导入 `g1_kinematics.avoidance.AvoidancePlanner, Box`；路径来自 `--g1-kinematics-path` 或 `$G1_KINEMATICS_PATH`（`node/arm_task_node.py` L984-989）。**部署树没有固定分支或提交**，所以“现场用的是哪个分支/提交”需要现场核对（待 Codex，见第三轮 C3-03）。
+- **包的边界**（README）：纯计算，不连 DDS、不发指令、不读网络；依赖 numpy、pinocchio、coal、ompl 和标准库；`tests/test_import_boundary.py` 守导入边界；当前只有一个子包 `g1_kinematics.avoidance`（`__version__ = "0.1.0"`）。
+- **对外接口**（`avoidance/planner.py`）：`AvoidancePlanner(model_manifest, *, tool, passive_positions, budget_s, …)` L117；`check_state(q, obstacles) -> None | str` L284；`check_path(path, obstacles) -> None | str` L292；`plan(start, goal, obstacles) -> Route` L306；被动关节：`from_feedback` L195、`passive_from_feedback` L185、`with_passive` L156、`passive_drift` L171；主动关节：`active_from_feedback` L204、`active_drift` L228；`drift_report` L239。`Box` L83、`Route` L95（`waypoints` 只读，含起点和终点；方法标签 `direct` 或 `ompl_rrt_connect_ca`）；`PlanningError = MotionPlanningError` L40，`code ∈ {INVALID_START, INVALID_GOAL, NO_ROUTE, PATH_INVALID, TIMEOUT, BACKEND_UNAVAILABLE}`；`drift.py`：`DriftAllowances` L38、`load_drift_allowances` L64、`tube_deviation` L104。
+- **语义**：输入不对（被动关节缺/多/非有限值、末端名不在清单、障碍物尺寸不对或挂在随右臂动的坐标系上）抛 `ValueError`；**超时按失败处理，不当“不碰”**；`budget_s` 由调用方给，没有默认值；一个实例**不能多线程共用**；`feedback_mapping.physically_verified` 不为 `true` 就拒绝从读数换算被动关节。保证：两个检查点之间离任何东西不近于“余量阈值 − η”。
+- **红线参数**：η = 0.5 mm（`conservative.CA_BETWEEN_SAMPLES_M`），负责人定，`tests/test_eta.py` 锁定，改它要负责人确认；余量阈值、各实体不确定量、被动关节容差在模型 profile 里，包内不改。
+- **机器人模型数据不在包里**：URDF、网格、全身碰撞 profile 从调用方给的清单读，按 profile 里的 SHA-256 逐个核对，对不上就拒绝加载；profile 自己写着 `MODEL_READY_SUPERVISED_COMMISSIONING_PENDING`，相机支架和线缆外形没有核实；README 说以后归 `g1_robot_model` 包管。
+- **换末端**：清单里的 `tools` 是一张按名字索引的表（`_load_tool` L45-53，每项带 `full_body_profile`），现有 `gripper` 与 `bent_suction`；`tools/make_tool_overlay.py` 从平台的末端模型 JSON 派生新模型（见 §6.4）。这是“末端可选、按配置切换”在仓库里已经存在的先例。
+- **README 自述的基准结果（我没有复现）**：lab-12364-box 实测，22 个绕行用例全找到、中位 1.04 s，0.5 mrad 细步长复核 0 条会碰；新末端重放 61 个 Box 用例，23 个绕行全找到、中位 1.47 s，5 个用例起点或终点在新末端下本身就碰（3 个碰立柱、2 个碰方块）。
 
 ---
 
@@ -221,6 +233,15 @@
 | RDP `robots/g1d/g1_d.urdf`（main 与 safety/integration 相同） | `7a58cbe8` | 932 行，CRLF |
 
 语义对比（根目录 vs RDP）：RDP 多一个 `mid360_link/mid360_joint`；升降参数不同（`LZ_ot_Joint` z `0.5275` vs `0.4603`；`LZ_mt/LZ_it` 上限 `0.21` vs `0.2141`）。**以 `torso_link` 为根的右臂链（7 关节的名字、限位、FK）和 `torso_link`↔`d435_link` 变换完全一致（差 0.0）。** 所以“两份 URDF 内容一致”只对这条臂 + 相机链成立。
+
+### 6.4 末端：吸盘（用户 2026-12-10 答复 Q32）与三套互不一致的定义
+
+- **物理末端是吸盘**；长期要求：末端**可选、可通过软件配置快速更换**（Q32）。
+- **定义 1，部署线 IK/TCP（VAC@fd7c511）**：`--tip-link right_dex1_tool_link`；`ik_5d_suction_slsqp_optimizer.py` L37 `suction_tcp_offset_local = zeros(3)`，L22 `tool_axis_local=[1,0,0]`（求解器本身叫 5D suction solver）；任务空间的补偿用 `planning/pick_config.py` 里的偏置（`TargetOffsets` L59-67、`PREGRASP_OFFSET`/`LIFT_OFFSET`/`FINAL_TARGET_X_OFFSET`/`STARTUP_TARGET_Z_OFFSET`/`BASE_TARGET_Z_OFFSET` L100-104）。**推断【I】**：吸盘作用点与 Dex1 工具链接原点之间的差异，现在是靠这些任务空间偏置吸收的，而不是靠 TCP；我没有证据证明，见 Q33。
+- **执行接口**：吸盘真空走本地 HTTP `127.0.0.1:18080/api/v1/command|status`（`planning/pick_config.py` L39-40）；`SuctionVerificationError` 来自 `execution.motion_executor`（`node/arm_task_node.py` L22）。
+- **定义 2，避障碰撞模型（g1-kinematics，tool=`bent_suction`）**：去掉 `right_dex1_*` 三个连杆，在 `right_wrist_yaw_link` 上接 `right_tool_link`，安装 41 mm、rpy（−90°, 0, 90°）；包络 = 平台 `tool_segments` 的 24 段 STL 凸包 + 手补吸盘方块（75 × 75 × 35 mm）共 25 段；比旧夹爪往下多伸 10 cm 以上；安装位置与包络来自平台模型、没有实测核对，写在 profile 的 `unverified_geometry`（README）。
+- **定义 3，平台（RDP）**：TCP 是 `(right_wrist_yaw_link, tcp_m)`。末端模型文件在 RDP@main `instances/bwt-g1d1/calib/tool_models/弯折下探吸盘.json`（`saved_at 2026-11-27`，`mount.xyz_mm [41,0,0]`、`rpy_deg [-90,0,90]`、`axis "-Z"`，质量 0.2493 kg；`boxes[0]` 名“吸盘”，`tcp` 字段值为“吸盘中心落点”，`center_mm [43.26, 139.5, -168.947]`——JSON 没有注明坐标系，我没有展开解读）。同一实例下还有多份载荷文件：`calib/payloads/右手打印吸盘20261112.json`、`右手弯折下沉白手.json`、`白爪内弯20261112.json`、`G1D右手1线.json` 等，说明平台已经按“末端 = 一份可命名的配置”在管理多种末端。
+- **三者不是同一个点**：IK 目标点（Dex1 工具链接原点 + 任务空间偏置）、避障包络（`right_wrist_yaw_link` + 41 mm 安装）、平台 TCP（`right_wrist_yaw_link` + `tcp_m`）。→ 不一致清单 I-11、待确认项 Q33。
 
 ---
 
@@ -259,7 +280,7 @@
 ## 10. 尚未核对 / 本轮没读
 
 - Box 上实际运行的代码树、实际启动参数、`transform-source` 实际取值、`HANDEYE_RESULT_PATH` 指向的文件是否存在 —— **未在 Box 核对**。
-- `adrain-luo/g1-kinematics`（避障规划器本体）；VAC `deployed/avoidance-gate` / `avoidance-worker` 与 `deployed/body-watch` 的完整 diff（只确认 body-watch 历史链：5057fbe ← 0d10418 detour ← 454eb74 ← 07dbea9 ← b1b0dc6 ← 67bc5cc ← cb2cd69 core route ← 16481fc motion_profile）。
+- ~~`adrain-luo/g1-kinematics`~~（2026-12-10 已读，见 §5.3；只读了 `main` 与 4 个特性分支的 README、公开接口与文件清单，没有逐行审算法）；VAC `deployed/avoidance-gate` / `avoidance-worker` 与 `deployed/body-watch` 的完整 diff（只确认 body-watch 历史链：5057fbe ← 0d10418 detour ← 454eb74 ← 07dbea9 ← b1b0dc6 ← 67bc5cc ← cb2cd69 core route ← 16481fc motion_profile）。
 - `docs/architecture-review.md`（628 行，`docs/claude-md` 分支）。（`docs/技能层_设计.md` 与 `tests/test_arm_side_interface.py` 已于 2026-12-10 读完。）
 - YOLO `docs/cigarette_pose_optical_api.md`（1306 行）只读了标题与“可信度”节；`YOLO_Twoeyes` 与 `debug` 分支只做了 `stereo_plane` 计数与目录对照。
 - 20 个数字类各自的物理尺寸配置。
