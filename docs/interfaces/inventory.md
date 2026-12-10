@@ -1,14 +1,15 @@
 # 接口规范 · 盘点（inventory）
 
 > 状态：**草稿，待用户确认后再写正文**。本文只记录证据（文件、行号、仓库@分支），不做设计结论。
-> 基线日期：2026-12-09。读取方式：只读 clone + git worktree；**未 SSH 到 Box，凡涉及“Box 上实际运行什么”一律标「未在 Box 核对」**。
+> 基线日期：2026-12-09；2026-12-10 并入 Codex 的现场只读核对（§12）。读取方式：只读 clone + git worktree；我自己没有 SSH 到 Box，现场事实**全部来自 Codex 回填文件**（`onbox-findings/`），并由我用仓库内容做了交叉验证（§12 逐条标明哪些是 Codex 报告、哪些是我验证）。
+> **重要**：§1–§11 描述的是 `deployed/body-watch@5057fbe`（开发线/目标）；**现场 Box 实际运行的是 `base/deployed-d6a5522@fd7c511`（2026-12-04 的旧版，没有技能层、没有 `--arm-backend`）**，见 §12.2。凡写“Box 上实际…未核对”之处，以 §12 为准。
 > 本轮没有启动任何机器人进程、没有碰硬件、没有改任何 `src/` `tests/`。我仅在本机跑过两类**离线**计算：手眼 JSON 加载器对两份 JSON 的读取、URDF 前向运动学差值（见 §9）。
 
 ## 0. 缩写与基线
 
 | 缩写 | 仓库 | 本文使用的分支@提交 |
 |---|---|---|
-| VAC | `adrain-luo/vision_arm_control_refactor` | `deployed/body-watch@5057fbe`（2026-12-08，主基线）；对照 `deployed/avoidance-detour@0d10418`、`deployed/avoidance-gate@07dbea9`、`docs/claude-md@123dd6e`、`master@7502c9c` |
+| VAC | `adrain-luo/vision_arm_control_refactor` | `deployed/body-watch@5057fbe`（2026-12-08，开发线/目标；**不是现场实际版本**）；**现场实际版本 `base/deployed-d6a5522@fd7c511`**（2026-12-04，见 §12.2）；对照 `deployed/avoidance-detour@0d10418`、`deployed/avoidance-gate@07dbea9`、`docs/claude-md@123dd6e`、`master@7502c9c` |
 | RDP | `adrain-luo/robot-dev-platform` | `safety/integration@7a64608`（2026-12-04，契约 1.3）；`main@e1e6657`（2026-11-30，同事基线） |
 | YOLO | `logeee/YOLO_YAN_COORDINATION` | `main@d7b4c04`（2026-11-16）；对照 `debug@c2c51ac`、`YOLO_Twoeyes@7dc107c` |
 | SFY | `suction-free-yaw-ik-pick-place` | `main@a97801f`（2026-06-25）；仅用于 docx 与历史对照 |
@@ -194,9 +195,9 @@
 
 | 文件 | 内容 | 能否被 VAC loader 读 |
 |---|---|---|
-| `VAC/calib/handeye/handeye_result_left.json`（扁平） | `eye=left, base_link=torso_link, tip_link=right_wrist_yaw_link`，method `park`，23 样本，`t_cam2base_m [0.0555, 0.0316, 0.4372]`，残差平移均值 3.03 mm / 最大 7.26 mm，旋转均值 0.56° / 最大 1.07°；`intrinsics_yaml` 指向 robot-dev-platform 路径 → 平台产出 | **能**（顶层 `T_cam2base`） |
-| `VAC/calib/handeye/双目侧身20261112.json`（平台命名 JSON） | `result.left.T_cam2base` | **不能**：`KeyError`（实跑加载器验证，数值与扁平文件一致） |
-| `VAC/calib/handeye/stereo_calibration.yaml` | 640×480，基线 ≈59.76 mm | — |
+| `VAC/calib/handeye/20261112_164528_right/handeye_result_left.json`（扁平） | `eye=left, base_link=torso_link, tip_link=right_wrist_yaw_link`，method `park`，23 样本，`t_cam2base_m [0.0555, 0.0316, 0.4372]`，残差平移均值 3.03 mm / 最大 7.26 mm，旋转均值 0.56° / 最大 1.07°；`intrinsics_yaml` 指向 robot-dev-platform 路径 → 平台产出 | **能**（顶层 `T_cam2base`） |
+| `VAC/calib/handeye/20261112_164528_right/双目侧身20261112.json`（平台命名 JSON） | `result.left.T_cam2base` | **不能**：`KeyError`（实跑加载器验证，数值与扁平文件一致） |
+| `VAC/calib/handeye/20261112_164528_right/stereo_calibration.yaml` | 640×480，基线 ≈59.76 mm | — |
 
 - 加载器 `planning/transforms.py`：`_select_handeye_payload` L86-98 只接受顶层 `T_cam2base` 或顶层 `left.T_cam2base`；`load_handeye_transform` L101-135 要求 `base_link == target_frame`、旋转正交到 1e-4；`optical_to_d435_link` L16-19（`[x,y,z]_opt → [z,−x,−y]`）、`load_urdf_transform` L52。
 - **路径硬编码**：`pick_config.HANDEYE_RESULT_PATH = /home/robot/vision_arm_control_refactor/calib/handeye/20261112_164528_right/handeye_result_left.json`（L17-19）；`pick_planner.py` L89 通过全局变量使用。
@@ -207,7 +208,7 @@
 
 - RDP `calib/tcp.py`：保存文档 L277-287 `{name, saved_at, arm, tip_link, base_link:"torso_link", note, n, samples, result}`，`result.tcp_m/tcp_mm/fixed_point_m`（L208-210）；存于实例目录 `calib/tcp/{name}.json`。`tcp_m` 在 `right_wrist_yaw_link` 系。
 - VAC 实际末端：`--tip-link right_dex1_tool_link`（`arm_task_node.py` L904）；平台的 TCP 是吸盘 TCP（STL 名义）。两者不是同一个点。
-- `VAC/deploy/start_arm_task_node_refactor.sh` L11-19 传 `--ik-kinematics-mode`、`--tcp-calibration-path`、`--handeye-result-path`（路径 `/home/robot/yx/calib/result/hand_eye/handeye_result_left.json`）→ **`build_arg_parser()` 不认识这三个参数**（用 `parse_known_args` 的 unknown 列表验证）。`docs/consolidation/phase1_20261014/MERGE_DECISIONS.md` L64 提到“从 G/R2 保留 `--handeye-result-path`，R1 用全局路径”。→ **Box 上实际跑的是哪棵树/哪些参数：未在 Box 核对。**
+- `VAC/deploy/start_arm_task_node_refactor.sh` L11-19 传 `--ik-kinematics-mode`、`--tcp-calibration-path`、`--handeye-result-path`（路径 `/home/robot/yx/calib/result/hand_eye/handeye_result_left.json`）→ **`build_arg_parser()` 不认识这三个参数**（用 `parse_known_args` 的 unknown 列表验证）。`docs/consolidation/phase1_20261014/MERGE_DECISIONS.md` L64 提到“从 G/R2 保留 `--handeye-result-path`，R1 用全局路径”。→ 现场并没有调用这个脚本（systemd 直接 `ExecStart` 命令行，见 §12.1），所以这三个参数在现场不起作用。
 - body-watch 的 argparse 里**没有 `--motion-core`**（只有 `--arm-backend dds|guardian|core`，默认 `dds`，L937-944）。你的 §2 里提到的 `--motion-core inprocess` 是 RDP 侧（`CLAUDE.md`）。
 
 ### 6.3 URDF
@@ -271,3 +272,93 @@
 - VAC@deployed/body-watch 的 `docs/` 下已有 4 份 `codex_*.md`（如 `codex_支线任务_IK_Cpp化速度验证spike.md`）：中文，结构为「定位说明 / 严格范围边界（只做·不做）/ 步骤 1…n / 报告要求」，并强调“如实报告，不要为了让结论好看而改测试方式”。
 - `docs/handoff/CODEX_HANDOFF_20261014_160603.md`：记录过一次对现场机的**只读**检查，并写明“真实运动、服务重启、部署、网络/DDS 调参都必须重新取得现场授权”；部署模板里有硬编码凭据默认值 → 回传结果时必须脱敏。
 - 本轮的 Codex 任务单沿用这套格式，见 `codex-requests/`。
+
+---
+
+## 12. 现场核对（Codex，2026-12-10）与我的交叉验证
+
+来源：`onbox-findings/20261210_robot-192.168.40.47.md`（Box）、`onbox-findings/20261210_unitree-192.168.123.164.md`（本体侧机器），分支 `draft/interface-spec-onbox-findings@58af12d`。采集方式：SSH 只读；未启动/停止进程、未订阅/发布话题、未调 `/xyz` `/pose`。**标记：【C】= Codex 报告；【V】= 我用仓库内容验证；【I】= 我的推断。**
+
+### 12.1 拓扑与进程【C】
+
+| 机器 | 角色 | 事实 |
+|---|---|---|
+| `robot@192.168.40.47`（Box） | 运行 `arm_task_node` | systemd 服务 `vision-arm-control-refactor.service`；PID 8409，启动于 2026-12-08 11:31:46；工作目录 `/home/robot/vision_arm_control_refactor`；`/usr/bin/python3.10 (deleted)`（解释器文件在启动后被替换过）；Box 上 18090 被 `scripts/arm_web_console.py` 占用，18081、18084 无监听；无 guardian、无 core、无 robot-dev-platform 进程；`/run/g1-motion/` 不存在 |
+| `unitree@192.168.123.164`（本体侧） | 视觉等服务 | 18081 视觉服务（PID 942，`cigarette-pose-yolo.service`）；18084 `g1d_pose_adjust_service.py`；18085 可视化；**18086 `g1d_remote_control_server.py --execute-enabled`**（收到执行请求后可起 SDK 子进程，采集时没有该子进程）；18090 无监听（robot-dev-platform 的 guardian 默认地址是 `192.168.123.164:18090`，即 guardian 尚未部署） |
+
+实际生效的启动命令（systemd，含 drop-in 覆盖；无凭据）：
+
+```text
+python3 scripts/arm_task_node.py --urdf ./g1_d.urdf --transform-source handeye --real-run --network-interface enp86s0 --hold-seconds 3 --post-lift-hold-seconds 2 --post-release-hold-seconds 1 --move-duration 0.8 --lift-duration 0.8 --startup-waypoint-duration 0.8 --max-joint-speed 1.0 --use-axis-line-startup2-to-grasp --axis-line-cartesian-step 0.01 --axis-line-max-joint-step 0.3 --axis-line-pos-tol 0.02 --skip-base-adjust
+```
+
+另有环境变量 `LOWCMD_DIAGNOSTICS_*`（`/var/tmp/vision_arm_lowcmd_runtime`，20 ms 自动抓取、保持误差 0.05 rad）。`--skip-base-adjust` → 现场不调用 18084 底盘微调。没有 `--tip-link`（默认 `right_dex1_tool_link`）、没有 `--workspace-obstacles`（避障路径检查在现场不存在）。
+
+### 12.2 现场实际版本 = `base/deployed-d6a5522@fd7c511`，不是 `deployed/body-watch`【C + V】
+
+- Codex：部署目录没有 `.git`，没有版本文件；`skills/pick_task.py` 不存在；解析器没有 `--arm-backend`；Codex 无法访问 GitHub，所以没有做基线比对。
+- 我的验证：用 Codex 报告的 7 个文件哈希对 VAC 各分支/提交比对（脚本逐提交计算 SHA-256）：
+  - `planning/transforms.py`、`planning/pick_planner.py`：所有分支相同；
+  - `planning/pick_config.py`、`hal/vision_driver.py`：与 `base/deployed-d6a5522@fd7c511` 及 `deployed/*` 各提交**完全相同**，与 `master` 不同；
+  - `execution/motion_executor.py`：在我检查的 27 个提交里**只与 fd7c511 完全相同**，与 `deployed/body-watch` 及其祖先不同；
+  - `node/arm_task_node.py`：Codex 报的哈希多了 1 个字符（65 位），去掉一位后**与 fd7c511 完全相同**；与 body-watch 不同；
+  - `deploy/start_arm_task_node_refactor.sh`：与任何分支都不同（现场没用它，见 §12.1）。
+  - 结论：**现场 = fd7c511（提交说明 “Sync to the refactor deployed on the Boxes (suction-free d6a5522)”，2026-12-04）**，7 个文件里 6 个逐字节一致。仅比较了这 7 个文件，其余文件未比（→ 第二轮任务要全目录清单）。
+- `deployed/body-watch@5057fbe` 相对 fd7c511：46 个文件，+6993/−810（`skills/` 8 个文件、`hal/` 6 个、`tests/` 19 个、`planning/` 3、`execution/` 3、`deploy/` 2、`node/` 1）。即**技能层（ArmPort）、core/guardian 后端、避障路径检查、`--arm-backend`、`--workspace-obstacles`、`foreign_lowcmd_writer`、`LOWSTATE_STALE` 都是 body-watch 才有，现场没有**。
+- 现场版本的外部接口（我读 fd7c511 的 `node/arm_task_node.py`【V】）：话题、`SUPPORTED_*` 集合、状态码 0–4 与 body-watch 相同；`parse_request` 读 `task_id`、`phase`/`task_type`、`target_object`、`params`、`arm_side`、`vision`；`json_status` 输出 `task_id, phase, arm_side, exec_status, status_text, stage, error_code, error_message, message, timestamp` + 可选 `vision_request/vision_result`；**没有** `foreign_lowcmd_writer`、`lowstate_stale`、错误码 `LOWSTATE_STALE`；节点启动会发一条 `task_id="NODE", phase="RESET", exec_status=2, stage="IDLE"` 的状态（与 Codex 在 journal 里看到的一致）。`scripts/arm_task_node.py` 只是 22 行的兼容入口，转调 `node.arm_task_node.main`。
+- 影响：规范里“现状”应分两列：**现场（fd7c511）** 与 **目标（body-watch）**；§1 的外部接口在两者上一致，body-watch 只多加性字段。
+
+### 12.3 手眼标定【C + V】
+
+- 现场 `--transform-source handeye`（命令行显式传入；解析器默认仍是 `urdf`）。启动日志打印 `transform_source = handeye`、路径与 `T_cam2base`。
+- 读取路径：命令行没有 `--handeye-result-path`、解析器也没有该参数，所以用全局常量 `HANDEYE_RESULT_PATH = /home/robot/vision_arm_control_refactor/calib/handeye/20261112_164528_right/handeye_result_left.json`。该文件存在、1784 字节、mtime 2026-11-19 18:26:54、SHA-256 前 16 位 `797d555d62f16fbe`。
+- 【V】这个哈希与 `fd7c511` 及 `deployed/body-watch` 里**入库的同名文件完全相同**（入库路径就是 `calib/handeye/20261112_164528_right/handeye_result_left.json`）。即现场用的就是仓库里的这份扁平文件（平移 `[0.0555, 0.0316, 0.4372]` m，23 样本，残差均值 3.03 mm / 最大 7.26 mm，旋转均值 0.56° / 最大 1.07°）。
+- 同目录还有平台命名 JSON `双目侧身20261112.json`（`result.left.T_cam2base`，数值相同，**VAC 加载器读不了、现场没有用**）和 `stereo_calibration.yaml`。
+- 未核对：这些文件由谁产出、谁拷贝（Codex 只读证据看不出）。
+- 对 Q6/Q7/Q8 的含义：现场不依赖默认值（显式传了 `handeye`）；硬编码路径恰好指向存在的扁平文件，所以“格式不兼容”和“路径硬编码”在现场目前**没有造成故障**，只是换文件格式或位置就会故障。
+
+### 12.4 TCP、URDF【C + V】
+
+- 末端：软件上 `tip_link = right_dex1_tool_link`（解析器默认）；现场没有 TCP 标定文件；代码没有读 TCP 文件的路径；IK 的 `suction_tcp_offset_local = zeros`。现场同时有 ES80Z 真空接口；**物理末端装配（吸盘还是 Dex1）Codex 无法从文件确认，未核对**。
+- URDF：`./g1_d.urdf` 的 SHA-256 前 8 位 `ca41e0e4` = VAC `master` 的 URDF（§6.3 已验证它与 body-watch 根目录 URDF 语义相同）。所以现场用的臂 + 相机链与 body-watch 一致；与 robot-dev-platform 的差异仍然只在升降参数与 `mid360`（哪份与实机一致仍是 Q10）。
+
+### 12.5 后端与写者【C】
+
+- 现场没有 `--arm-backend`：`arm_task_node` **直接用 `hal/arm_driver.py` 创建 `ChannelPublisher("rt/lowcmd")` 并写入**（DDS 直写路径）。没有 guardian、没有 core、没有 `/run/g1-motion/`。→ D5 的 100/200 ms 之争**在现场尚未生效**（那条路径还没部署）。
+- 进程表里只有一个 lowcmd 写者（PID 8409）。Codex 按约束没有订阅 DDS，所以“没有不可见的其他 publisher”没有被证明。
+- 风险事实：本体侧 18086 的 `g1d_remote_control_server.py --execute-enabled` 在收到请求时可启动 SDK 子进程（Codex 未调用、只读代码）；若该子进程会写 `rt/lowcmd`/`rt/arm_sdk`，它是第二个潜在写者路径（安全不变式 2）。**用途与是否会写机械臂：未核对**（第二轮 C2-04）。
+- 另：Box 的 18090 是 web console；robot-dev-platform 的 guardian 默认目标是 `192.168.123.164:18090`（另一台机器），端口本身不冲突。
+
+### 12.6 18081 视觉服务【C + V】
+
+- 进程：PID 942，`/home/unitree/YOLO_YAN_COORDINATION`，`python scripts/cigarette_pose_yolo_server.py --bind 0.0.0.0 --port 18081 --yolo-device cuda:0 --yolo-model models/YanHe20class.pt`，`Restart=always`，Python 3.8，GPU。
+- 版本：origin `logeee/YOLO_YAN_COORDINATION`，分支 `main`。Codex 报告的 HEAD 多了 1 个字符（41 位）；【V】我在上游历史里只找到一个“删去一位后存在”的提交：`77c349cde904279b8e6b10c1490ee43680c91f3d` = “Fix early plan frame timing provenance”，**2026-10-20**，比我盘点的 `d7b4c04`（2026-11-16）早 3 个提交（`9d63101` 11-13 自动模型路由、`ba70691` 11-16 路由文档、`d7b4c04`）。
+- **工作树不干净**：`config/cigarette_pose_runtime.json`、`scripts/cigarette_pose_yolo_server.py`、`scripts/g1d_pose_adjust_service.py` 有本地修改，另有多个未跟踪模型与 server 备份。现场的 `/config/model_router` 能用（schema 2），而它所基于的上游提交早于“自动模型路由”提交 → 现场服务是**上游旧提交 + 本地改动**，不能等同于任何上游版本。
+- 现场模型路由（`GET /config/model_router`）：`schema_version 2`；`default_model = models/yanhe20261030gongchangceshi.pt`（29 类：前 20 类同 `YanHe20class.pt`，另 `20:37023038, 21:34063131, 22:34063138, 23:42013100, 24:48090220, 25:42013010, 26:37010133, 27:34063148, 28:420130107`）；`label_routes = {"31019915": 该默认模型}`；`label_count 39`；`models` 共 6 个：`YanHe20class.pt`(20)、`yanhe20261030gongchangceshi.pt`(29)、`Liqun_Xiongmao_202605.pt`(2)、`SHYH(1).pt`(5：`0:zhonghua 1:kuanzhai 2:XiongMao 3:liqun 4:hetianxia`)、`cigarette_yolo11m.pt`(6)、`wenzhou261013.pt`(20，同 `YanHe20class.pt`)。启动参数写的是 `YanHe20class.pt`，运行时默认却是 29 类的 `yanhe20261030gongchangceshi.pt`（路由改过）。→ 印证 D3：同一标签 `XiongMao` 在现场路由里就有 3 个不同的 class id（`Liqun_Xiongmao_202605.pt` 是 1、`cigarette_yolo11m.pt` 是 5、`SHYH(1).pt` 是 2），必须以名称 + `model_id` 为准。
+- 运行时配置：`updated_at 2026-11-19T14:39:07`；左内参 `fx 271.241, fy 271.223, cx 323.971, cy 249.899`；右内参 `fx 273.225, fy 273.401, cx 329.462, cy 278.647`；**`stereo.baseline_mm = 59.87`**（`/health` 的 `stereo_effective.baseline_mm` 同为 59.87）——既不是上游配置的 60.36，也不是 VAC YAML 的 59.76，三个数并存。
+- `object_sizes` 只有 10 个旧标签；**20 个数字类名都没有显式尺寸**，`/health` 的 effective defaults 给它们补了默认尺寸（Q15 的疑问已证实）。
+- 响应字段（`timestamp`、`capture_*`、`stereo_plane`）**未采样**（C-07 未授权），现场服务又带本地改动，所以这些字段现场是否存在仍然未知（第二轮 C2-03 用静态 grep 查）。
+
+### 12.7 时间同步【C】
+
+两台机器都是 systemd-timesyncd（无 chrony/PTP 证据；Box 上没有 `chronyc`），都显示已同步，但服务器不同（Box `ntp.ubuntu.com`、Jitter 24.8 ms；本体侧 `cn.pool.ntp.org`、Jitter 49.5 ms）。YOLO 的 `early_plan_timing` 文档把时钟映射不确定度上限定为 20 ms；timesyncd 报告的 NTP jitter 并不等于时钟误差，但量级已超过这个上限，**不能据此声明相机与臂之间的时间配准精度**（Q12）。
+
+### 12.8 VLA 方案【C】
+
+- 位置：`/home/unitree/unifolm-world-model-action/robot_client_unitree_g1_full_20260509/scripts/robot_client_vla.py`（另有 `robot_client_vla_gripper_boost.py`、`robot_client_vla_right_only.py`），在本体侧机器；外层仓库 origin `unitreerobotics/unifolm-world-model-action`，整个子目录是**未跟踪**的，无法绑定到提交（Codex 报的 HEAD 也多了 1 个字符）。
+- 形态：命令行脚本，**不订阅 `/arm_control/task_command`**；`language_instruction` 是 CLI 参数；向 `base_url`（默认 `http://127.0.0.1:8777`）的 `/act` 发推理请求；默认 `robot_type=g1_dex1, action_horizon=25, exe_steps=16, observation_horizon=2, control_freq=15.0, chunk_pause=0.0, output_dir=./results`。
+- 动作出口：`env.step(action)` → `G1_29_ArmController` 创建 `ChannelPublisher("rt/lowcmd")` 并 `Write`。**它若运行，自己就是 lowcmd 写者，不经过 `arm_task_node`/ArmPort/租约。** 采集时没有运行；历史上是否与 `arm_task_node` 同时运行过、当前副本是否可运行：未核对。
+- 【I】docx §9 里列的“首版不暴露的参数”（`robot_type/base_url/action_horizon/exe_steps/observation_horizon/output_dir/control_freq/chunk_pause`）与这个脚本的 CLI 参数一一对应，说明 docx 里“PICK = 调用 VLA 脚本”指的就是旧版 `arm_task_node` 拉起这个脚本——这是推断，不是 Codex 的证据。
+- 对 Q24 的含义：把 VLA 做成可切换方案时，**它必须改成经 ArmPort/租约出手臂（或与 `vision_ik` 在进程级互斥）**，否则会违反“一机一写者”。
+
+### 12.9 作业平台载荷【C】
+
+现有 journal 只有三次节点启动产生的 `NODE/RESET/IDLE` 状态；没有任何作业平台请求样本，也没有消费方读取哪些状态字段的证据。**未核对**。
+
+### 12.10 Codex 回填里的转录错误（用到哪个，哪个要重核）
+
+回填文件里有 5 个十六进制值比应有长度多 1 个字符（SHA-256 应为 64 位、git 提交应为 40 位）：Box 的 `node/arm_task_node.py` 哈希（65 位）、YOLO HEAD（41 位）、unifolm HEAD（41 位）、`/config/model_router` 的 `revision`（65 位）、`cigarette_pose_runtime.json` 的 SHA-256（65 位）。我已用仓库内容还原了前两个（见 §12.2、§12.6）；其余三个、以及所有 64 位但**没有**被我交叉验证的值，在 Codex 重发之前**不要当作精确标识使用**（可当作“存在差异”的线索）。64 位且已被我验证匹配的：`pick_config.py`、`transforms.py`、`pick_planner.py`、`vision_driver.py`、`motion_executor.py`、手眼文件。
+
+### 12.11 这轮仍然未核对的事实
+
+物理末端（吸盘/Dex1）；手眼文件的产出与拷贝者；现场部署目录的其余文件与 fd7c511 是否一致；18081 实际响应字段（需 C-07 授权或静态核对）；18086 服务会不会写机械臂；作业平台实际载荷；历史上 VLA 与 `arm_task_node` 是否同时运行过。
