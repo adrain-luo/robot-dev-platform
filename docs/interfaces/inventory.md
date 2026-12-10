@@ -359,7 +359,7 @@ python3 scripts/arm_task_node.py --urdf ./g1_d.urdf --transform-source handeye -
 
 - 现场没有 `--arm-backend`：`arm_task_node` **直接用 `hal/arm_driver.py` 创建 `ChannelPublisher("rt/lowcmd")` 并写入**（DDS 直写路径）。没有 guardian、没有 core、没有 `/run/g1-motion/`。→ D5 的 100/200 ms 之争**在现场尚未生效**（那条路径还没部署）。
 - 进程表里只有一个 lowcmd 写者（PID 8409）。Codex 按约束没有订阅 DDS，所以“没有不可见的其他 publisher”没有被证明。
-- 风险事实：本体侧 18086 的 `g1d_remote_control_server.py --execute-enabled` 在收到请求时可启动 SDK 子进程（Codex 未调用、只读代码）；若该子进程会写 `rt/lowcmd`/`rt/arm_sdk`，它是第二个潜在写者路径（安全不变式 2）。**用途与是否会写机械臂：未核对**（第二轮 C2-04）。
+- 风险事实：本体侧 18086 的 `g1d_remote_control_server.py --execute-enabled` 在收到请求时可启动 SDK 子进程（Codex 未调用、只读代码）；若该子进程会写 `rt/lowcmd`/`rt/arm_sdk`，它是第二个潜在写者路径（安全不变式 2）。**用途与是否会写机械臂：未核对**（第二轮 C2-04）。 **〔2026-12-10 第二轮已核对：该子进程是 `g1d_simple_control`，只用 `client.Move`，没有这两个主题；用户也确认是底盘遥控。见 §12.12 ④。〕**
 - 另：Box 的 18090 是 web console；robot-dev-platform 的 guardian 默认目标是 `192.168.123.164:18090`（另一台机器），端口本身不冲突。
 
 ### 12.6 18081 视觉服务【C + V】
@@ -410,4 +410,34 @@ python3 scripts/arm_task_node.py --urdf ./g1_d.urdf --transform-source handeye -
 
 ### 12.11 这轮仍然未核对的事实
 
+**〔第二轮后更新：现场部署目录与 fd7c511 是否一致、18086 会不会写机械臂、18081 响应字段的静态存在性，均已在 §12.12 回答；其余仍未核对项见 §12.12 ⑧。〕**
 物理末端（吸盘/Dex1）；手眼文件的产出与拷贝者；现场部署目录的其余文件与 fd7c511 是否一致；18081 实际响应字段（需 C-07 授权或静态核对）；18086 服务会不会写机械臂；作业平台实际载荷；历史上 VLA 与 `arm_task_node` 是否同时运行过。
+
+### 12.12 Codex 第二轮回填（2026-12-10 15:28–16:24）与我的交叉验证
+
+回填文件：`onbox-findings/20261210_robot-192.168.40.47-round2.md`、`…_unitree-192.168.123.164-round2.md`、`…47.manifest.tsv`、`…164-c2-03.patch`（已扫描，无口令/token）。标记同前：【C】Codex 报告、【V】我验证。
+
+**① Box 部署目录 = fd7c511 的内容【C + V】**（C2-01，881 个文件）。我把清单逐个与 `fd7c511`（366 个文件）比对：
+- 125 个字节完全相同；226 个只是**换行符不同**（Box 上是 CRLF，仓库里是 LF；把仓库内容转成 CRLF 后哈希逐个相同）——其中包括 `g1_d.urdf`（Box 哈希 `ca41e0e4…`，即运行时 URDF = fd7c511 根目录 `g1_d.urdf` 的 CRLF 版，几何相同）、`ik_5d_suction_solver.py`、`urdf_robot_model.py`；
+- 另有 5 个（含 **`hal/arm_driver.py`**、SDK `channel.py`、3 个 `legacy/*`）与 2026-11-23 基线快照 `031a203` 里的字节版本相同；`diff --ignore-cr-at-eol` 对 fd7c511 版本为空，即内容相同、只有换行符不同；
+- **7 个文件我无法用换行符差异解释**：`README.md`、`README_zh.md`、`scripts/move_right_arm_to_q_verify.py`、`deploy/start_arm_task_node_refactor.sh`（比仓库小 23 字节）、`deploy/vision-arm-task-node-refactor.service`（小 23 字节）、`models/g1_dex1_1/g1_d.urdf`、`web_console/config.py`（大 4 字节，且 `backups/date-time-retention-20261119-171237/` 里有 web_console 的备份，说明 11-19 改过）。哈希给不出内容，只能说“现场有本地改动或混合换行”。**对运行路径的影响：启动脚本和 `deploy/*.service` 现场不用（见 §12.1）；`web_console/config.py` 属于 18090 的控制台，不在本轮接口范围内。**
+- Box 独有 518 个文件：`.web-console-deps/` 494 个（控制台的第三方依赖，2026-07-28）、`backups/` 22 个（`lowcmd_diag_20260907…`、`date-time-retention-20261119…`、两份旧 systemd 单元）、`log.txt`、1 个 zip。仓库独有只有 3 个（`.gitignore` 和两张媒体图）。
+- 结论：**Box 的运行代码就是 fd7c511（只差换行符），没有隐藏的第二套代码**。与 `deployed/body-watch@5057fbe` 比对：相同 120、不同 243、Box 独有 518、仓库独有 42（body-watch 比 fd7c511 多 46 个文件）；这 243 个我没有逐个分类，不下结论。
+
+**② 十六进制值复核【V】**（C2-02）：9 个 Box 值的 64 位格式全部正确，其中 **7 个与 fd7c511 逐字节一致**（`arm_task_node.py = eebfc1e4…`、`pick_config.py`、`transforms.py`、`pick_planner.py`、`vision_driver.py`、`motion_executor.py`，加手眼 `797d555d…`）；启动脚本 `401ff8c2…` 与 fd7c511 的 `0ad05c66…` 不同（现场不用它）。164 上：YOLO HEAD `77c349cde904279b8e6b10c1490ee43680c91f3d`（40 位，与我之前还原的一致）、unifolm HEAD `3e198de68de55f93f24b3ad623dd499390aaee45`（40 位）、运行配置 SHA `7297645c…`（64 位）。**仍有两个值是错的**：`SHYH(1).pt` 的哈希（Codex 写的是 65 个字符，自称 64）和 `/config/model_router` 的 `revision`（hex 部分 65 个字符，自称总长 71）。后者在两轮转录里各多一个字符且位置不同，两轮各删一个字符能得到同一个 64 位候选 `a46daf1c2368b0fe0962f9a91048678399c3b432441b23ceeeade81b28499a39`【推断】，需要 Codex 用比较命令确认（第三轮 C3-07）。**教训：Codex 的“字符数”不是从命令得到的，不能当校验用。**
+
+**③ 18081 现场静态核对【C】**（C2-03）：HEAD `77c349c`（2026-10-20）；工作树有 3 个修改文件（`+919/−84`）：`config/cigarette_pose_runtime.json`（2026-11-19 14:39）、`scripts/cigarette_pose_yolo_server.py`（2026-11-16 21:32）、`scripts/g1d_pose_adjust_service.py`（2026-11-06 17:30）；7 个未跟踪文件（3 个模型、4 个 server 备份）。
+- **现场 `cigarette_pose_yolo_server.py` 里有**（行号）：`capture_timestamp_unix_s` 2370、`capture_frame_id` 2371、`timestamp_source` 2372、`capture_timing_verified` 2373、`stereo_plane` 2323/2481、`coordinate_contract` 2105/2169/2359/2482、`VISION_RESULT_SCHEMA_VERSION` 127/2165、`model_router`（27 处）。**没有**：顶层 `"timestamp"`、`frame_received_timestamp_unix_s`、`feature_epipolar_ransac`（后者在 `cigarette_pose_optical_api.py` L379）。`scripts/vision_capture_timing.py` 存在，`integrations/early_plan_timing/` 存在，`docs/model-router-api.md` **不存在**。
+- → 静态上，**现场响应里应当有 `capture_*` 四个字段和 `stereo_plane`，没有顶层 `timestamp`**。部署线 `hal/vision_driver.py` 读的顶层 `timestamp`（见 §2.2）在现场响应里没有来源——这与我之前对上游 `main` 的判断一致，现在对现场代码也成立。**这是静态证据，运行时是否真的填充、值是什么，仍需 C-07 授权采样或实际日志。**
+- 运行配置的本地改动（补丁里可见）：标定内参与立体外参在 2026-11-19 重标（`fx 271.24`、`baseline_mm 59.87`、`R/T` 全换）；`object_sizes` 里 `XiongMao` 由 161×95×40 mm 改为 **165×100×77 mm**，`Xizi_Liqun` 的高改为 77 mm，并给各物体加了 `cigarette_id`、`name`。（`BaiYan/HuangShan/LiQun…` 仍是 20 mm 高。）
+
+**④ 18086 远程控制服务【C】**（C2-04，只读代码，未调用）：unit `g1d-remote-control.service`（enabled、active），`0.0.0.0:18086`（PID 958，`python3`），环境 `REMOTE_CONTROL_EXECUTE_ENABLED=1`、接口 `eth0`；HTTP：GET `/health`，POST `/api/command`、`/api/stop`；**静态代码没找到鉴权，CORS 为 `*`**。执行请求时运行 `/home/unitree/unitree_sdk2/build/bin/g1d_simple_control <iface> <action> <speed> <duration>`，停止是同一个二进制加 `<iface> stop`。服务代码里没有 `ChannelPublisher`、`rt/lowcmd`、`rt/arm_sdk`；`g1d_simple_control.cpp` 只用 `client.Move`（L50、129–135），没有这两个主题。Box 的 `scripts/`、`web_console/`、systemd 里没有任何地方调用 18086。→ 与用户说法一致（底盘移动遥控、不操纵机械臂）。**一个观察**：节点的升降急停 `HeightDriver.stop` 也是 SSH 运行 `g1d_simple_control <iface> stop`（§1.6），而这个二进制只用了 `client.Move`；它能不能停住升降我无法从这里判断，留给 C3-05 看 `g1d_height_control` 的源码。
+
+**⑤ 作业平台载荷【C】**（C2-05）：`~/.ros/log`、`/var/tmp/vision_arm_lowcmd_runtime/`（只列元数据）、`vision-arm-web-console.service` 的 journal 都没有 PICK/PLACE/RESET 载荷；静态确认 `scripts/arm_web_console.py:26`（默认话题 `/arm_control/task_command`）、`web_console/ros_bridge.py:49`（创建 ROS `String` publisher）、`web_console/config.py:116`。**新线索**：历史日志里有 rosbridge 客户端尝试发布 **`/g1d_body_control/task_command`** 和 `/arm_control/task_command` 的记录，以及 **`g1d_arm_command_http_relay` 监听 18088** 的记录——很可能作业平台走的是“HTTP → 18088 relay → ROS 话题”，relay 的日志才是“发布记录”（→ 第三轮 C3-06）。
+
+**⑥ 时间同步【C】**（C2-06）：Box：timesyncd，服务器 `ntp.ubuntu.com`，Stratum 2，offset −20.935 ms、delay 172.123 ms、jitter 32.033 ms，无 chrony/linuxptp 包。164：timesyncd，服务器 `cn.pool.ntp.org`（配置 `ntp.aliyun.com ntp.tencent.com cn.pool.ntp.org`），Stratum 2，offset +27.646 ms、delay 195.751 ms、jitter 15.348 ms；**chrony 3.5 已安装但未启用**，无 PTP。→ 两台机器各自对着公网服务器、延迟 170–200 ms；两个 offset 是相对各自服务器的单次快照，两个 offset 符号相反；若两个服务器彼此一致，两机之间的时间差点估计约 |−20.9 − 27.6| ≈ 48.6 ms（各自 jitter 15–32 ms，另有不确定度），**超过 inventory §2 里记的“时钟映射不确定度上限 20 ms”**。这是 `time-sync.md` 要用的实测依据（只作量级参考，一次快照不能当规格）。
+
+**⑦ VLA 副本【C】**（C2-07）：`robot_client_vla.py` 16004 B（`d0b9b506…`）、`robot_client_vla_gripper_boost.py` 17890 B（`61f0cdcd…`），均 mtime 2026-05-09；`robot_client_vla_right_only.py` 不在指定目录（在另一个 `unitree_deploy/scripts/` 路径下）；没有 VLA/robot_client 的 systemd 单元，8777 没有人在听。→ VLA 现场不是常驻服务。
+
+**⑧ 仍然未核对（转第三轮）**：作业平台载荷样本（C3-01、C3-06）、`g1-kinematics` 现场状态（C3-03）、18080 吸盘服务（C3-04）、升降路径（C3-05）、两个哈希（C3-07）、`/home/robot` 其他副本与多台 Box（C3-02）。
+

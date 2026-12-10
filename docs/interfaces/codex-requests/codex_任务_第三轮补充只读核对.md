@@ -1,13 +1,14 @@
-# Codex 任务（第三轮）：作业平台载荷样本、“现状”版本补证、避障包与吸盘服务
+# Codex 任务（第三轮）：作业平台载荷样本、“现状”版本补证、避障包、吸盘服务与升降路径
 
 > 来源：用户 2026-12-10 对待确认项的第二批答复（`outline-and-open-items.md` §0.2）。其中 Q27（规范“现状”写哪一版，请你查）和 Q31（作业平台实际发的 JSON，请你给，发布记录可查）是交给你的；C3-03、C3-04 是我读完 `g1-kinematics` 之后新增的两件小事。
 > 编写日期：2026-12-10。第一轮任务单与全部边界仍然有效（见 `codex_任务_接口规范实机只读核对.md`「严格范围边界」），第二轮的边界也一样；本轮没有新增任何授权，只多两条只读细则（见下）。
+> 2026-12-10 晚补充：第二轮已回填，C3-06、C3-07 是我读完第二轮结果后新增的两件小事（作业平台入口线索、两个哈希复核）。
 > 如果第二轮还没做完：先把第二轮的 P0（C2-01、C2-02、C2-03）做完，再做本轮的 C3-01、C3-02；其余按任务单顺序。
 
 ## 严格范围边界（与前两轮相同，重申；加两条细则）
 
 **只做**：只读的文件、进程、git、配置、日志检查；`GET /health`、`GET /config/model_router`。
-**不做**：启动/停止/重启任何进程；发运动指令；发布或**订阅**ROS 话题；调用 18084 / **18086**；碰 `rt/lowcmd`；改网络/DDS 参数；修改、上传、删除任何文件；在部署目录执行 `git checkout / pull / fetch / reset / stash`；调用 `GET /xyz`、`POST /pose`（仍未授权）；`PATCH /config/model_router`。部署目录里查 git 一律 `git --no-optional-locks`。
+**不做**：启动/停止/重启任何进程；发运动指令；发布或**订阅**ROS 话题；调用 18084 / **18086** / **18088**；碰 `rt/lowcmd`；改网络/DDS 参数；修改、上传、删除任何文件；在部署目录执行 `git checkout / pull / fetch / reset / stash`；调用 `GET /xyz`、`POST /pose`（仍未授权）；`PATCH /config/model_router`。部署目录里查 git 一律 `git --no-optional-locks`。
 **脱敏**：口令、token、私钥、SSH 口令、凭据默认值一律写成 `***`，不得写入回填文件或提交。
 **本轮两条细则**：
 1. **数据库只读打开**：如果“发布记录”是 sqlite 之类的数据库，只能用只读方式打开（例如 `sqlite3 -readonly`）并且只做 `SELECT`；不能保证只读就停下来问我。不要拷贝、不要导出整库。
@@ -66,6 +67,27 @@
 2. 164 的 `/home/unitree/unitree_sdk2/build/bin/`：`g1d_height_control`、`g1d_simple_control` 是否存在——只看文件信息（字节数、mtime、sha256、`ls -l`），**不要执行，也不要加 `--help`**。同一棵目录里有没有它们的源码（`find /home/unitree/unitree_sdk2 -maxdepth 4 \( -name 'g1d_height_control*' -o -name 'g1d_simple_control*' \)`）；有源码就 `grep -n 'rt/lowcmd\|rt/arm_sdk\|ChannelPublisher\|lift\|height'`，给文件与行号。
 3. Box 的 journal（限最近 14 天）：含 `[height_driver]`、`[arm_task_node_refactor][height_adjust` 的行（脱敏，给原文；超过 20 行就给总数加最早/最近各 5 行）。这些行打印真实的 `target_height_m`、`current_physical_height_m`、`command_height_m`。
 4. 现场启动命令里有没有 `--height-*`、`--robot-base-min-height-m`、`--lift-height-status-url`（第一轮给过命令，一行确认即可）。
+
+---
+
+## C3-06（P1）作业平台实际走哪条路进来（Q31，第二轮 C2-05 遗留）
+
+背景：第二轮没有找到任何作业平台载荷样本，但在 Box 的历史日志里看到 `g1d_arm_command_http_relay` 监听 **18088**，以及 rosbridge 客户端发布 `/g1d_body_control/task_command` 与 `/arm_control/task_command` 的记录。我怀疑作业平台是“HTTP → 18088 relay → ROS 话题”，那 relay 的日志才是“发布记录”。**本项不调用 18088，不发布、不订阅任何 ROS 话题。**
+
+1. Box 和 164 各查一次：`ss -ltnp | grep -E ':18088\b'`（谁在听：进程、用户、PID、启动命令行，脱敏）；对应的 systemd unit 名、`ExecStart`、`WorkingDirectory`、环境变量里的**键名**（值一律不记）；`g1d_arm_command_http_relay` 的脚本路径，是不是 git 仓库（`rev-parse HEAD`、`status --short`）。
+2. 静态读 relay 的源码（只读 `grep -n`）：它接受哪些 HTTP 路径与方法；把请求转成哪个 ROS 话题、什么消息类型；是否做字段改写（比如补 `task_id`）；是否有鉴权；是否写请求日志、日志路径与轮转方式。给文件与行号。
+3. 如果有请求日志（或 journal）：只用 `grep -c` 统计 `"phase"` 各取值（PICK / PLACE / RELEASE / RESET / E_STOP …）的条数，以及最早、最近一条的时间；然后各取**最近 1 条** PICK、PLACE、RESET 的**原文**（脱敏；只摘 `task_id`、`phase`、`target_object`、`target_height_m`、`arm_side`、`params` 这些字段所在行，其余一律不记录），并附同一 `task_id` 的状态回包。找不到日志，就写“relay 不记请求”或“日志在别处：路径”，这也算有结论。
+4. `/g1d_body_control/task_command` 是谁在用：在 Box 和 164 的代码里 `grep -rn` 一下（排除 `.web-console-deps/`、`models/`、`__pycache__/`），给文件与行号；不要订阅这个话题。
+
+---
+
+## C3-07（P2）两个哈希的复核（F16）
+
+背景：第二轮里 `/config/model_router` 的 `revision` 和 `models/SHYH(1).pt` 的 SHA-256 两个值，字符数都是 65（正确的 SHA-256 是 64 个十六进制字符）；你写的“字符数”看起来是人工数的，和值本身对不上。**这两个值请不要再人工转录。**
+
+1. `revision`：只读 `GET /config/model_router`（已授权），把 `revision` 去掉前缀 `sha256:` 之后的部分，用命令按 8 个字符一组分行输出（例如 `... | fold -w 8`），并用 `... | tr -d '\n' | wc -c` 给出字符数；再用 `[ "$v" = "a46daf1c2368b0fe0962f9a91048678399c3b432441b23ceeeade81b28499a39" ] && echo 相等 || echo 不相等` 做比较（候选值是我从你两轮转录里推断的，可能不对，以命令结果为准）。
+2. `SHYH(1).pt`：`sha256sum 'models/SHYH(1).pt' | cut -c1-64` 的输出，同样按 8 个字符一组分行，并给 `wc -c`。
+3. 回报里贴命令的**原始输出**（分组后的），不要重新排版成一行。
 
 ---
 
