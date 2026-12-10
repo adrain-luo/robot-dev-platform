@@ -34,22 +34,23 @@
 
 | Q | 你说的 | 我怎么落实 |
 |---|---|---|
-| Q25 | **需求传 Git：推到哪里** | **已解决** | 文档位置：`draft/interface-spec` 的 `docs/interfaces/` |
-| Q1 | 治理 | **已答复**（§0.2）：按推荐，规范不进同事 `main` | `main` 留作实时同步最新代码 |
-| Q10 | URDF 单一来源 | **已答复**（§0.2）：升降待实测，本侧暂不涉及 | 接口只依赖 torso 为根的右臂 + 相机链 |
-| Q11 | setpoint 100 vs 200 ms | **已答复**：按推荐 | 文档统一 100 ms（D5），200 记为不一致 |
-| Q14 | 仲裁阈值 | **已答复**（§0.2）：纯视觉优先，无正常输出才用 PnP | 一处理解待你确认（Q34） |
-| Q16 | 是否读 g1-kinematics | **已答复，已读**（inventory §5.3） | 代码在特性分支；现场用哪个 → C3-03 |
-| Q22 | 测试计划授权与归档 | **推迟**（你说之后再讨论）；倾向已记录 | 见 Q22 详述 |
-| Q26 | **stereo_grid 现场是否用于生产抓取** | **已答复**：测试功能，演示调试级 | 写进 `perception.md` 的成熟度说明 |
-| Q27 | **规范“现状”用哪个版本** | **已答复**：请 Codex 查 → C2-01 + C3-02 | 默认双列（现场/目标） |
-| Q28 | **18086 远程控制服务会不会写机械臂** | **已答复**：底盘移动遥控，不写机械臂【用户】 | C2-04 降为 P2 静态复核 |
-| Q29 | **YOLO 规范基线** | **已答复**：以 GitHub 端为最新 | 上游 `main`，12-10 复查仍是 `d7b4c04` |
-| Q30 | **时间同步** | **已答复**：都可以，由我负责 | 新增 `time-sync.md`，只写文档 |
-| Q31 | **作业平台实际发的 JSON 样例** | **已答复**：请 Codex 给 → C3-01 | Q24 规则 2 在样本回来前不生效 |
-| Q32 | **现场物理末端** | **已答复**：吸盘；长期可选、软件快改配置 | 引出 Q33 |
-| Q33 | **吸盘的“作用点”现在由什么定义** | **你答**（新增，来自 Q32 + g1-kinematics） | I-11 |
-| Q34 | **Q14 的一处理解：质量偏低算不算“无正常输出”；“纯视觉”指哪个 provider** | **你确认**（新增） | |
+| Q25 | 已经解决；Codex 问题清单已上传；文档位置我定 | 文档仍放 `robot-dev-platform` 分支 `draft/interface-spec` 的 `docs/interfaces/`；Codex 回填走 `draft/interface-spec-onbox-findings`。关闭 |
+| Q1 | 按推荐，但最好不要放同事 `main`；`main` 留着实时同步最新代码 | 规范文档**不进 `main`**，我也不向 `main` 推任何东西；留在草稿分支，你审完合到你的 `safety/integration`（或你另指的分支）；契约版本文档写 1.3。（实际依赖：`g1-kinematics` 的换末端工具读 `main` 上的 `instances/bwt-g1d1/calib/tool_models/`，`main` 保持同步确实有用。）关闭 |
+| Q10 | 升降实际范围待测试，本侧功能暂不涉及升降 | 规范声明接口只依赖“torso 为根的右臂 + 相机链”（四份 URDF 一致）；升降关节参数差异记“已知不一致，待实测，不影响本轮”；canonical URDF 放哪等升降要用时再定。关闭 |
+| Q11 | 按推荐 | 文档统一按 D5 = 100 ms；`StreamSetpoint.valid_for_ms` 默认 200 记为不一致；不动 `g1_contracts`。关闭 |
+| Q14 | 纯视觉优先；除非超时/计算失效之类无正常输出，一律默认纯视觉数据；纯视觉无正常数据才用 PnP | 采纳，最终规则见 Q14 详述；“纯视觉”= 同事的视觉点坐标算法（Q34） |
+| Q16 | 按推荐 | 已读 `g1-kinematics`（inventory §5.3）：`main` 只有 README，代码在特性分支；`avoidance.md` 按 `AvoidancePlanner` 真实接口写。关闭；新增 C3-03 查现场用的是哪个分支 |
+| Q22 | 之后再讨论；倾向：运行时监控 + 人离机停控制，不要书面授权条目 | 推迟；倾向与我的提醒已记在 Q22 详述；`test-plan.md` 的上机授权章节先留占位 |
+| Q24 | 用语言指令是否输入来区分，可换类似字段名；两个都给 = VLA；共同遵守项同意；机器人侧排查：旧名现在可放心用；并贴了实际 PICK 载荷（无语言字段） | 规则 v2（Q24 详述）：新字段 `language_prompt` 非空 = VLA（含两个都给），旧名 `language_instruction` 永远忽略，状态回显 `strategy` + `strategies` 能力声明；只剩字段名与能力声明两个小确认 |
+| Q26 | `stereo_grid` 是测试功能，演示调试级 | 采纳为“接入方式”的描述；但随 Q34，它的**算法**是纯视觉首选，所以 Q13 的后端封装恢复为必做 |
+| Q27 | 规范“现状”请 Codex 查 | 第二轮 C2-01 + 第三轮 C3-02；默认双列（现场/目标），“现场”一列只写 Codex 核对过的 |
+| Q28 | 18086 是底盘移动，遥控器的另一种形态，不操纵机械臂 | 采纳，标【用户】；规范写“现场写机械臂的进程只有 `arm_task_node`”；C2-04 降为 P2 的静态复核 |
+| Q29 | 用 GitHub 端内容作为最新 | 采纳：YOLO 基线 = `logeee/YOLO_YAN_COORDINATION@main`（12-10 复查仍是 `d7b4c04`）；一般原则：**代码内容以 GitHub 为最新，现场只记录“已部署的是哪一版”**。关闭 |
+| Q30 | 都可以，这部分 Claude 负责 | 新增 `time-sync.md`：要求、推荐方案、验收测量方法，并作为 `capture_stamp.verified=true` 的前提；只写文档，不动现场机器 |
+| Q31 | 请 Codex 给；平台完全按说明发；发布记录可查；并贴了一条 PICK | PICK 样本已入账（inventory §12.9）；PLACE、RESET 与统计仍由第三轮 C3-01 查 |
+| Q32 | 末端是吸盘；长期做成可选、可软件快改配置的末端 | 规范新增“末端配置（end_effector profile）”；同时发现三套末端定义不一致（I-11），引出 Q33 |
+| Q33 | URDF 末端就是接触点；同事平台手动标注末端偏移；重力补偿同事侧有做，你验证过、未放进系统 | 规范据此写（Q33 详述）；末端配置带可选 `payload_ref`；余项：现场装的是哪款、我粗算的 0.11 m 提示请你对一下 |
+| Q34 | “纯视觉”是同事那里计算视觉点坐标的算法，函数名我查 | = `DetectLocalize`：`acquire_points` L271 → `calibrate` L395 → `extract_center` L509（inventory §2.3）；质量偏低不算“无正常输出”仍按我的理解 |
 
 ## 1. 文档大纲
 
@@ -118,7 +119,7 @@ flowchart LR
 
 | Q | 主题 | 归类 | 说明 |
 |---|---|---|---|
-| Q1 | 治理 | **你定** | 连同 Q25 |
+| Q1 | 治理 | **已答复**（§0.2）：按推荐，规范不进同事 `main` | `main` 留作实时同步最新代码 |
 | Q2 | Box 实际跑什么 | **已核对**（F1、F3） | 余：全目录清单 → C2-01 |
 | Q3 | 外部命令字段 | **已定**（D1） | — |
 | Q4 | PICK 语义 | **改写为 Q24** | — |
@@ -127,50 +128,53 @@ flowchart LR
 | Q7 | 手眼 vs URDF 名义、默认值 | 事实已齐（F3：现场显式用 handeye）；默认值是否改仍你定 | 现场不受默认值影响 |
 | Q8 | `HANDEYE_RESULT_PATH` | 事实已齐（F3） | 参数化推荐不变 |
 | Q9 | TCP 参考系 | 事实已齐（现场无 TCP 文件、偏置为零）；不回复=按推荐 | 物理末端仍待你回答（Q32） |
-| Q10 | URDF 单一来源 | 事实已齐（F4）；**你定** | 哪份与实机一致只有你能答 |
-| Q11 | setpoint 100 vs 200 ms | 事实已齐（F5：现场未部署 guardian/core）；**你定** | 安全参数，我不擅自改；优先级降低 |
+| Q10 | URDF 单一来源 | **已答复**（§0.2）：升降待实测，本侧暂不涉及 | 接口只依赖 torso 为根的右臂 + 相机链 |
+| Q11 | setpoint 100 vs 200 ms | **已答复**：按推荐 | 文档统一 100 ms（D5），200 记为不一致 |
 | Q12 | 采集时间戳 | 部分已核对（F6、F8）；字段存在性 → C2-03；不回复=按推荐 | |
-| Q13 | stereo_grid 适配 | 随 Q26：调试级，**低优先级**；不回复=按推荐 | |
-| Q14 | 仲裁阈值 | 上机采集后你定 | |
+| Q13 | stereo_grid 适配 | **恢复为必做**（随 Q34：纯视觉首选 provider 没有后端一次性入口）；方案不回复=按推荐 | 见 Q13 详述 |
+| Q14 | 仲裁阈值 | **已答复**（§0.2）：纯视觉优先，无正常输出才用 PnP | 纯视觉 = `DetectLocalize`（Q34）；质量偏低不算“无正常输出”按我的理解 |
 | Q15 | 标签词表 | **已定**（D3）；余项已证实（F6：数字类无显式尺寸） | 进“已知限制” |
-| Q16 | 是否读 g1-kinematics | **你定** | |
+| Q16 | 是否读 g1-kinematics | **已答复，已读**（inventory §5.3） | 代码在特性分支；现场用哪个 → C3-03 |
 | Q17 | 避障开/关/降级 | 不回复=按（修订后的）推荐 | |
 | Q18 | IK 约束模式 | 不回复=按推荐 | |
 | Q19 | 加速度限 | 不回复=按推荐 | |
 | Q20 | 版本策略 | 不回复=按推荐 | |
 | Q21 | YOLO 权威仓库 | 事实已齐（F6：现场=上游旧提交+本地改动）；归 Q29 | |
-| Q22 | 测试计划授权与归档 | **你定** | |
+| Q22 | 测试计划授权与归档 | **推迟**（你说之后再讨论）；倾向已记录 | 见 Q22 详述 |
 | Q23 | 未读范围 | **部分完成** | `技能层_设计.md`、`test_arm_side_interface.py` 已读；`architecture-review.md`（628 行）不读，除非你要；g1-kinematics 见 Q16 |
-| Q24 | **PICK 策略切换器的形态** | **已答复（D6），待你确认最终规则**：按 `language_instruction` 是否出现来区分，加显式 `strategy` 覆盖 | 受 Q31 影响：作业平台是否仍在发 `language_instruction`（旧字段名） |
-| Q25 | **需求传 Git：推到哪里** | **你定**（新增） | |
-| Q26 | **stereo_grid 现场是否用于生产抓取** | **你定**（新增） | 现场没有 robot-dev-platform 进程（F5）→ 至少现场未用 |
-| Q27 | **规范“现状”用哪个版本** | **你定**（新增） | F1 |
-| Q28 | **18086 远程控制服务会不会写机械臂** | **你定**（新增） | F5 |
-| Q29 | **YOLO 规范基线：上游 d7b4c04 还是现场（77c349c+本地改动）** | **你定**（新增） | F6 |
-| Q30 | **时间同步：timesyncd → chrony/PTP 是否另立任务** | **你定**（新增，不在本轮） | F8 |
-| Q31 | **作业平台实际发的 JSON 样例** | **你来贴一条**（新增） | F10 |
-| Q32 | **现场物理末端是吸盘还是 Dex1** | **你答**（新增） | Codex 看不出 |
+| Q24 | **PICK 策略切换器的形态** | **已答复，规则 v2**：新字段 `language_prompt` 非空 = VLA（含两个都给）；旧名永远忽略 | 待你确认字段名与 `strategies` 能力声明 |
+| Q25 | **需求传 Git：推到哪里** | **已解决** | 文档位置：`draft/interface-spec` 的 `docs/interfaces/` |
+| Q26 | **stereo_grid 现场是否用于生产抓取** | **已答复，随 Q34 修订**：接入是调试级，算法是纯视觉首选 | Q13 恢复为必做 |
+| Q27 | **规范“现状”用哪个版本** | **已答复**：请 Codex 查 → C2-01 + C3-02 | 默认双列（现场/目标） |
+| Q28 | **18086 远程控制服务会不会写机械臂** | **已答复**：底盘移动遥控，不写机械臂【用户】 | C2-04 降为 P2 静态复核 |
+| Q29 | **YOLO 规范基线** | **已答复**：以 GitHub 端为最新 | 上游 `main`，12-10 复查仍是 `d7b4c04` |
+| Q30 | **时间同步** | **已答复**：都可以，由我负责 | 新增 `time-sync.md`，只写文档 |
+| Q31 | **作业平台实际发的 JSON 样例** | **部分已答复**：PICK 样本已给（无语言字段）；PLACE/RESET/统计 → C3-01 | Q24 规则的前提已确认 |
+| Q32 | **现场物理末端** | **已答复**：吸盘；长期可选、软件快改配置 | 引出 Q33 |
+| Q33 | **吸盘的“作用点”现在由什么定义** | **已答复**【用户】：URDF 末端 = 接触点；平台人工标注；重力补偿平台有、部署线未接 | 余项：现场装的是哪款、对一下 0.11 m 的提示 |
+| Q34 | **“纯视觉”指哪个 provider；质量偏低算不算无正常输出** | **已答复**：= 同事的 `DetectLocalize`（我查了函数名）；质量那条按我的理解 | |
 
 ### 2.A 需要你来定
 
 **Q24 PICK 策略（路径/方案）切换器怎么设计？**（新增，来自 D2）
-- 问题：期望 PICK 能在“视觉 + IK”与“VLA”等方案间切换。切换位放在哪、叫什么、默认什么、未实现时怎么回？
-- 影响：外部接口的字段集合；技能层里是否需要“策略注册表”；一致性测试的期望值；VLA 方案若接入，必须与现有方案走**同一个手臂出口**（租约/ArmPort），否则会破坏“一机一写者”。
-- 你的答复（2026-12-10 批注，D6）：可以通过**是否输入可选的 language 语言指令**来区分，或者由我提议。
-- 我对“只看有没有 `language_instruction`”的评估：方向可行，也不用新增字段，和 docx 原意一致。需要补护栏的地方有三处：
-  - **旧字段名冲突**：`language_instruction` 在旧版里就是 YOLO label（SFY@main `arm_task_node.py` L498；docx 也是这个含义）。如果作业平台现在还在同时发 `target_object` 和 `language_instruction`（旧字段名没清掉），单看“有没有”会把本该走视觉的 PICK 误判成 VLA。现行部署线只读 `target_object`，忽略 `language_instruction`（inventory §1）。Q31 的真实载荷能确认这一点。
-  - **隐式切换到另一条执行路径**：VLA 脚本自己写 `rt/lowcmd`（F7），换路径时必须看得见、可强制。所以要有显式字段，状态里要回显实际用了哪个策略。
-  - **VLA 将来可能也要目标物**：不能排除“语言指令 + `target_object`”同时存在的合法 VLA 请求。
-- 推荐的最终规则（按优先级，一条一条往下判）：
-  1. **显式 `strategy`（可选，字符串，取值 `vision_ik` | `vla`）出现 → 以它为准**；
-  2. 否则看字段：`language_instruction` 非空**且** `target_object` 为空 → `vla`；
-  3. 其余情况 → `vision_ik`（= 现状；两个字段都给时 `language_instruction` 照旧被忽略，旧载荷行为不变）；
-  4. `strategy=vla` 但没有 `language_instruction` → `REJECTED` + `error_code=MISSING_LANGUAGE_INSTRUCTION`；`strategy=vision_ik` 时忽略 `language_instruction`；
-  5. 未知或当前部署没实现的策略 → `REJECTED` + `error_code=UNSUPPORTED_STRATEGY`（与现有 `UNSUPPORTED_TASK` 同风格）。**不得悄悄退回 `vision_ik`**：请求的是 A 方法，真机上却执行了 B 方法；
-  6. 状态里**加性可选**回显实际生效的 `strategy`（包括缺省推出来的），调用方能看到到底走了哪条；
-  7. 所有策略共同遵守：只经 `ArmPort`/租约下发；任何退出路径都留下保持；不绕过速度/加速度/位置限；E-STOP/PAUSE 不能被策略覆盖；VLA 不能继续自己直写 `rt/lowcmd`（F7）：要么改走 ArmPort/租约，要么与 `vision_ik` 进程级互斥，二选一留到 VLA 真正接入时再定，规范只写这条约束；
-  8. 本轮只写接口，不写 VLA 实现；当前部署只有 `vision_ik`。注意：**现行代码还不识别 `strategy`**（VAC 两棵部署树 grep `language_instruction` 都是 0 命中，请求里多出的字段被忽略），所以上述规则是目标接口；规范里对现场（fd7c511）和 body-watch 都标“待实现”，实现前发 `strategy=vla` 不会被拒绝，只会被当成普通 PICK。切换点放节点分发层（`skills/pick_task.py` 之上），不改 `ArmPort`。
-- 要你确认的只有两点：①规则 2 和 3（只给语言指令 = VLA，两个都给 = 视觉）你是否同意；②Q31 里贴出来的作业平台载荷是否还带 `language_instruction`。如果平台已经完全不发旧字段，规则 3 可以收紧成“两个都给 → `REJECTED`（歧义）”，请求更不容易被误解。
+- **状态（2026-12-10）：已答复，规则 v2 只剩两个小确认**（字段名、能力声明，见末尾）。
+- 问题（原文）：期望 PICK 能在“视觉 + IK”与“VLA”等方案间切换。切换位放在哪、叫什么、默认什么、未实现时怎么回？
+- 你的答复：①用可选语言指令是否输入来区分；为防护可以换一个类似的其他字段名；②两个字段都给 = VLA；③“所有策略共同遵守”那一条同意；④机器人侧已排查，旧名 `language_instruction` 现在可以放心用（单发 PICK 被拒、PLACE/RELEASE 接受但忽略、两个都给只用 `target_object`）。你贴的实际发布内容只有 `task_id`、`phase`、`target_object`、`target_height_m`（inventory §12.9）。
+- 我对照 fd7c511 的代码核对了第④条的三种情况，都对（唯一的边角：带 `params.target_torso/mock_torso` 的 PICK 即使没有 `target_object` 也会被接受）。
+- 我的评估：
+  1. 旧名“现在”确实安全，但这只对**现在的节点**成立。规范一旦把它升级成 VLA 的触发条件，凡是还在发旧语义载荷的就会误触发：docx 示例和 SFY@main 都把它当 YOLO label（`"language_instruction":"XiongMao"`）。换名没有成本（现场没有人在发它），所以推荐换名，旧名保留为“已弃用、永远忽略”。你若坚持沿用旧名，规范也能写，代价是上述误触发风险。
+  2. “两个都给 = VLA”我同意，比我之前的“两个都给仍走视觉”更自然（VLA 可以把 `target_object` 当上下文）。代价是：**还没实现 VLA 的节点（现场 fd7c511、body-watch）不认识新字段**——只给新字段的 PICK 会被拒（安全失败），但两个都给会悄悄走视觉：请求的是 A，执行的是 B。所以规则 5 要加能力声明。
+- 规则 v2（取代我之前的 8 条；“所有策略共同遵守”保留）：
+  1. 请求新增可选字符串 **`language_prompt`**（名字是我的提议：pi05 的语言输入就叫 prompt，又和旧名区分；你可改）。去掉首尾空白后非空 → 策略 `vla`；缺省或为空 → `vision_ik`（= 现状，行为不变）；
+  2. 两个字段都给（`target_object` + `language_prompt`）→ `vla`，`target_object` 作为附加上下文交给 VLA（用不用由 VLA 实现定）；只给 `language_prompt` 的 PICK 也走 `vla`（此时不要求 `target_object`）；
+  3. 旧名 `language_instruction`：已弃用的保留名，**任何节点都不把它当触发条件**，继续被忽略；
+  4. 只有 PICK 系 phase（`PICK`、`SUCTION_PICK`、`CIGARETTE_PICK`）看 `language_prompt`；`PLACE`/`RELEASE`/`RESET` 等一律忽略它，与旧名今天的行为一致；
+  5. 状态里加性可选回显实际生效的 `strategy`（`vision_ik`｜`vla`）和本节点支持的策略列表 `strategies`；**平台只有在状态里看到 `strategies` 含 `vla` 之后才发 VLA 请求**（旧节点既不回显也不报错，不能靠“发出去再看”）；
+  6. 新节点上请求 `vla` 但没实现或没启用 → `REJECTED` + `UNSUPPORTED_STRATEGY`（与现有 `UNSUPPORTED_TASK` 同风格），**不得悄悄退回 `vision_ik`**；
+  7. 请求侧不设 `strategy` 字段（撤回我之前的规则 1）；以后要加第三种策略，再以加性字段引入；
+  8. 所有策略共同遵守（你已同意）：只经 `ArmPort`/租约下发；任何退出路径都留下保持；不绕过速度/加速度/位置限；E-STOP/PAUSE 不能被策略覆盖；VLA 不能继续自己直写 `rt/lowcmd`（F7：要么改走 ArmPort/租约，要么与 `vision_ik` 进程级互斥，留到 VLA 接入时再定，规范只写这条约束）；
+  9. 本轮只写接口，不写 VLA 实现；**现行代码还不识别 `language_prompt`、`strategy`、`strategies`**，规则 v2 是目标接口，规范里对现场（fd7c511）和 body-watch 都标“待实现”；切换点放节点分发层（`skills/pick_task.py` 之上），不改 `ArmPort`。
+- 要你确认的只有两点：①字段名 `language_prompt` 行不行（或你指定一个）；②状态里加 `strategies` 能力声明行不行。不回复就按 v2 写。
 
 **Q25 “需求传 Git”：Codex 任务单和这套文档推到哪里？**（新增）
 - **状态（2026-12-10）：已解决**。Codex 任务单已上传；文档位置我定：`robot-dev-platform` 的 `draft/interface-spec` 分支、`docs/interfaces/`（不变）。下面的原推荐留作记录。
@@ -179,7 +183,7 @@ flowchart LR
 - 你的推荐：**把本轮三份文档推到 robot-dev-platform 的新分支 `draft/interface-spec`（只推这个分支、不开 PR、不动 main 和 safety/integration）**；Codex 任务单另外按你们惯例复制一份到 VAC 的 `docs/`（推到 VAC 的新分支，不动 `deployed/*`）。推送需要你点头，见本文末尾。
 
 **Q26 `stereo_grid` 现场是否已用于生产抓取？**（新增）
-- **状态（2026-12-10）：已答复**——测试功能，演示调试级。`perception.md` 按“演示/调试级，不进生产仲裁链”写；Q13 的适配降为低优先级，不做一次性无状态封装。
+- **状态（2026-12-10）：已答复，随 Q34 修订**——`stereo_grid`（`DetectLocalize`）现在的**接入方式**是演示/调试级（只有前端串起 points→calibrate→center，没有后端一次性入口）。但你在 Q34 里指出“纯视觉”就是同事的视觉点坐标算法，也就是这条流水线；所以它的**算法**是仲裁链里的首选 provider，需要补一个无状态的后端封装（Q13 恢复为必做，不再是低优先级）。`perception.md` 的成熟度说明写成“算法为首选、接入为调试级、封装待做”。
 - 问题：平台 `DetectLocalize` 只有前端能触发（points→calibrate→center），我不确定它现在是调试/演示用，还是已经喂给真实抓取。
 - 影响：它的“成熟度说明”怎么写；是否需要优先做一次性无状态封装；仲裁里它排在 `stereo_feature` 前还是后。
 - 你的推荐：规范里先按“**演示/调试级，未进生产闭环**”描述；你确认后改。
@@ -209,7 +213,7 @@ flowchart LR
 - 你的推荐：本轮只记录；你的偏好是 chrony/PTP，建议之后单独立一个“统一时间源”任务，并把它作为 `capture_stamp.verified=true` 的前提。
 
 **Q31 作业平台实际发的 JSON 样例**（新增，来自 F10）
-- **状态（2026-12-10）：已答复**——请 Codex 给，作业平台“完全按说明发”，发布记录可查 → 第三轮 C3-01。**注意**：“说明”若指旧 docx，载荷就是 `language_instruction` 而没有 `target_object`，与现场代码（只认 `target_object`）矛盾；样本回来之前，Q24 的规则 2 不生效。
+- **状态（2026-12-10）：部分已答复**——你贴了一条实际发布的 PICK（`task_id`、`phase`、`target_object`、`target_height_m`，无语言字段，见 inventory §12.9），所以 Q24 规则 v2 的前提已经确认：现行平台不发 `language_instruction`（用新字段 `language_prompt` 触发 VLA 不会与现有载荷冲突）。PLACE、RESET、其他 phase 的样本与整体统计仍请 Codex 查（C3-01，已在任务单里标注“PICK 已有样本”）。你贴的样本里 `"XiongMao"` 后缺一个逗号，我按粘贴笔误处理。
 - 问题：现场日志里没有任何作业平台请求。
 - 影响：外部接口的“现行取值域”（`target_object` 的实际值、有没有 `vision`/`params`/`arm_side`）只能按代码写。
 - 你的推荐：你直接贴 PICK、PLACE、RESET 各一条真实命令和对应的状态回包即可；不需要现场操作。
@@ -221,14 +225,15 @@ flowchart LR
 - 你的推荐：请你直接回答；规范按你的回答写。
 
 **Q33 吸盘的“作用点”现在由什么定义？**（新增，来自 Q32 的答复和对 g1-kinematics 的补读）
-- 问题：现场末端是弯折下探吸盘，但三处定义不是同一个点（inventory §6.4、I-11）：①部署线 IK 的 TCP = `right_dex1_tool_link` 原点、偏置为零，吸盘真空走本地 18080；②避障碰撞模型 = `bent_suction`，装在 `right_wrist_yaw_link` 上（41 mm、rpy −90°/0/90°），比旧夹爪往下多伸 10 cm 以上；③平台 TCP = `(right_wrist_yaw_link, tcp_m)`，工具模型 JSON 里标了“吸盘中心落点”。IK 要把“吸盘中心”送到目标点，现在靠什么补偿这段差？我的推断是任务空间偏置（`pick_config.py` 的 `TargetOffsets`、`FINAL_TARGET_X_OFFSET` 等）在吸收，但没有证据。
-- 影响：`calibration.md` 的末端配置与 TCP 小节、`ik.md` 的 TCP 约定、`adapters.md`；以后“按配置换末端”时，目标点应该由配置给出而不是由手调偏置吸收。
-- 你的推荐：规范里末端配置必须显式写 `(tool_link, tcp_m, approach_axis)`，不得隐含；三套定义各自在适配层声明、不互换，现状如实写成“IK 的 TCP 偏置为零，吸盘作用点由任务空间偏置补偿（待你确认）”。请你用一两句话告诉我现在怎么补偿的（或指一个文档）。这是设计意图，不是文件事实，Codex 查不出来。
+- **状态（2026-12-10）：已答复**【用户】——①系统的 URDF 末端就是接触点；②同事平台的末端偏移是手动标注的；③重力补偿同事侧有做，你验证过，但还没放进系统。规范据此写：部署线 `tip_link = right_dex1_tool_link`，偏置为零，**该点按约定就是吸盘接触点**；平台 TCP = `(right_wrist_yaw_link, tcp_m)`，`tcp_m` 为人工标注；重力补偿（载荷文件）属平台能力，部署线尚未接入。
+- 原问题：三处定义不是同一个点（inventory §6.4、I-11）：IK 的 TCP = `right_dex1_tool_link` 原点（偏置为零）、避障模型 `bent_suction`（装在 `right_wrist_yaw_link` 上，比旧夹爪往下多伸 10 cm 以上）、平台 TCP（人工标注）。
+- 规范落实：末端配置必须显式写 `(tool_link, tcp_m, approach_axis)`，并带可选 `payload_ref`（重力补偿用的载荷文件，部署线暂不使用）和碰撞模型引用；三套定义各自在适配层声明、不互换。
+- **余项（不阻塞，请你看一眼）**：我拿平台的 `弯折下探吸盘` 模型粗算，吸盘中心比 URDF 里 `right_dex1_tool_link`（距腕 0.236 m）低约 0.11 m，数量级与“新末端比旧夹爪往下多 10 cm 以上”相符，但工具模型 JSON 的坐标系约定我没核实，所以只是提示（inventory §6.4）。如果现场装的就是这个弯折下探吸盘，而你说的“URDF 末端就是接触点”是指你已经把 URDF 里的这个点改到了吸盘接触点，那 Box 上的 URDF（哈希前缀 `ca41e0e4`，= VAC master）里的 `right_dex1_tool_link` 就应该离腕更远；你对一下现场装的是哪一款（`弯折下探吸盘`、`右手打印吸盘20261112` 还是别的）、URDF 里的点是否就是它的接触点。
 
-**Q34 Q14 的一处理解，请你确认**（新增）
-- 问题：①“纯视觉”我理解为 `stereo_feature`（18081 的 `stereo_plane`、`feature_epipolar_ransac`），对吗？②纯视觉返回了结果但质量字段偏低，我按“照常使用、如实带出质量”处理，不算“无正常输出”，对吗？
-- 影响：仲裁器触发类别的边界。
-- 你的推荐：按上面两点；你不回复就按这样写。
+**Q34 “纯视觉”指哪个 provider？**（新增）
+- **状态（2026-12-10）：已答复**——你说是同事那里计算视觉点坐标的算法，让我查函数名。我的判断：`robot-dev-platform` 的 `DetectLocalize`（`perception/detect_localize.py`）：`acquire_points` L271 → `calibrate` L395 → `extract_center` L509（辅助函数 `_robust_plane` L83、`_grid_reject` L121、`_center_from_grid_inliers` L149；视差来自 `stereo_match.py::StereoMatcher.match` L70）。输入的“视觉点”是 18081 `/pose` 返回的 `point_adjustments.left_yolo/right_yolo.points_px`。完整清单见 inventory §2.3。**如果你指的是别的（例如 18081 自带的 `stereo_plane`），告诉我一个名字，我改。**
+- 随之而来的三点：①它是 Q14 的默认 provider，所以 Q13 的无状态后端封装恢复为必做（`Q26` 状态已改）；②它没有共享 frame id 和采集时间戳，仲裁器要把 `capture_stamp.source` 记为 `none`，质量字段由封装给出；③操作员级 3 mm 抬升保护在前端，封装里要变成前后稳定性检查。
+- 仍待确认的一小点：它返回了结果但质量字段偏低，我按“照常使用、如实带出质量”处理，不算“无正常输出”。不回复就按这样写。
 
 **Q1 治理：评审与合并走哪条线？**
 - **状态（2026-12-10）：已答复**——按推荐，但**不要放在同事 `main`**，`main` 留着及时/实时同步最新代码。落实：规范不进 `main`，我也不向 `main` 推任何东西；留在 `draft/interface-spec`，你审完合到 `safety/integration`（或你另指的分支）；契约版本文档写 1.3。
@@ -273,7 +278,7 @@ flowchart LR
   2. 只有纯视觉**没有正常输出**才改用 PnP。触发类别（配置键名，规范不写数值）：`provider_unavailable`（连不上/进程不在）、`timeout`、`compute_failure`（报错/异常）、`no_valid_output`（返回了但没有可用目标，如 `valid=false`、空结果）；超时的数值是配置项（如 `vision.timeout_s`），由你上机采集后定；
   3. 切到 PnP 时结果必须带 `provider="pnp_mono"`、`fallback_from`、`fallback_reason`，下游看得出这是兜底结果；PnP 也失败 → 本次定位失败，不再尝试别的 provider；
   4. 纯视觉有输出但质量偏低：**照常使用纯视觉**，质量字段如实带出，不算“无正常输出”（我的理解，见 Q34）；
-  5. `stereo_grid` 不在这条链里（Q26）。
+  5. “纯视觉”指同事的视觉点坐标算法，即 `DetectLocalize`（stereo_grid，Q34）；18081 自带的 `stereo_feature`（`stereo_plane`）不在这条链里，除非你另说。
 - 问题：纯视觉优先、PnP 兜底的触发条件（provider 不可用/超时/质量字段不过/差异过大）阈值怎么定。
 - 影响：影响上机行为。
 - 你的推荐：规范只定义触发**类别**与**配置键名**，不写数值；由 `test-plan.md` 里的上机项采集分布后你来定。
@@ -347,6 +352,7 @@ flowchart LR
 - 你的推荐：统一结果带 `capture_stamp{t_unix_s, source ∈ {exposure, receipt, none}, uncertainty_s, verified}`；规范要求 provider 如实标注；`source=none` 的结果允许使用，但仲裁器记一次降级原因。
 
 **Q13 `stereo_grid` 适配方式**（与 Q26 联动）
+- **状态（2026-12-10）：恢复为必做**——Q34 确认“纯视觉”就是 `DetectLocalize` 这条流水线，而 Q14 让它成为默认 provider，所以统一 Localizer 里它必须有无状态的后端一次性入口。下面的适配方案不变。这是适配层的工作，不在本轮（本轮只写文档）。
 - 问题：①输出已含手眼（torso 系）；②取图与四点分开 HTTP、无共享帧号；③无后端一次性入口；④靠操作员 3 mm 抬升容差。
 - 影响：统一 Localizer 要求“相机系输出 + 手眼独立一步 + 无状态”。
 - 你的推荐：不改平台代码；适配层做 ①对平台输出应用 T⁻¹ 还原相机系、②单次请求内连续取两次并做一致性检查、③把前端 points→calibrate→center 序列封成无状态函数、④把 3 mm 容差内化为“前后稳定性检查”并作为质量字段输出。

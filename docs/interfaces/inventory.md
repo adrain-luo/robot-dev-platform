@@ -137,6 +137,8 @@
 - `body.query` 可透传 `/pose` 的可选参数（`debug_port.py` `_pose_url_with_params` L173-190、`_parse_pose_extra` L135、`_debug_base` L124、`_DEBUG_HOSTS` L18）。
 - 仅 G1D：`perception/cloud_api.py` L99。`cloud_api.py` L301-313 `_left_cam_to_torso`：读 `cfg["active_result"]` → `doc["result"]["left"]["T_cam2base"]`（嵌套、全局 active 状态）。
 
+- **“纯视觉”对应的函数（用户 2026-12-10 指“同事那里计算视觉点坐标的算法”；我的判断，Q34）**：`DetectLocalize` 这条流水线，函数名与行号（RDP@safety/integration `src/robot_platform/perception/detect_localize.py`）：`acquire_points` L271（YOLO 四点 → 网格 → SGBM 深度）→ `calibrate` L395（RANSAC 平面、转 torso）→ `extract_center` L509（输出 `center_m`）；辅助 `_quad_grid_px` L29、`_homography_right_to_left` L66、`_robust_plane` L83、`_grid_reject` L121、`_center_from_grid_inliers` L149、`_sample_grid` L383；视差来自 `perception/stereo_match.py::StereoMatcher.match` L70。输入的“视觉点”是 18081 `/pose` 返回的 `point_adjustments.left_yolo/right_yolo.points_px`。**没有后端一次性入口**（调用方只有 `web/routes.py::_detect` 与前端）；两张图与四点之间无共享 frame id/时间戳；操作员级 3 mm 抬升保护在前端。
+
 ---
 
 ## 3. IK
@@ -242,6 +244,8 @@
 - **定义 2，避障碰撞模型（g1-kinematics，tool=`bent_suction`）**：去掉 `right_dex1_*` 三个连杆，在 `right_wrist_yaw_link` 上接 `right_tool_link`，安装 41 mm、rpy（−90°, 0, 90°）；包络 = 平台 `tool_segments` 的 24 段 STL 凸包 + 手补吸盘方块（75 × 75 × 35 mm）共 25 段；比旧夹爪往下多伸 10 cm 以上；安装位置与包络来自平台模型、没有实测核对，写在 profile 的 `unverified_geometry`（README）。
 - **定义 3，平台（RDP）**：TCP 是 `(right_wrist_yaw_link, tcp_m)`。末端模型文件在 RDP@main `instances/bwt-g1d1/calib/tool_models/弯折下探吸盘.json`（`saved_at 2026-11-27`，`mount.xyz_mm [41,0,0]`、`rpy_deg [-90,0,90]`、`axis "-Z"`，质量 0.2493 kg；`boxes[0]` 名“吸盘”，`tcp` 字段值为“吸盘中心落点”，`center_mm [43.26, 139.5, -168.947]`——JSON 没有注明坐标系，我没有展开解读）。同一实例下还有多份载荷文件：`calib/payloads/右手打印吸盘20261112.json`、`右手弯折下沉白手.json`、`白爪内弯20261112.json`、`G1D右手1线.json` 等，说明平台已经按“末端 = 一份可命名的配置”在管理多种末端。
 - **三者不是同一个点**：IK 目标点（Dex1 工具链接原点 + 任务空间偏置）、避障包络（`right_wrist_yaw_link` + 41 mm 安装）、平台 TCP（`right_wrist_yaw_link` + `tcp_m`）。→ 不一致清单 I-11、待确认项 Q33。
+- **用户 2026-12-10 对 Q33 的答复【用户】**：①“系统的 URDF 末端就是接触点”（即部署线以 URDF 的 `right_dex1_tool_link` 当吸盘接触点，不另加 TCP 偏置）；②同事平台是**手动标注末端偏移**（即平台 TCP `tcp_m` 是人工标注）；③重力补偿同事侧有做（平台有按末端命名的载荷文件，见上），用户自己验证过，**还没放进系统**。
+- **我的粗略交叉核对（只是提示，不作为结论）**：VAC URDF（`g1_d.urdf`，与 Box 同哈希前缀 `ca41e0e4`）里 `right_wrist_yaw_link → right_dex1_tool_link` 由三个固定关节串成：(0.0415, 0, 0)、(0.155, 0, 0)、(0.03677, 0, −0.03677) 并带 45° 俯仰，合成后工具点在腕系 ≈ (0.233, 0, −0.037) m，距腕 0.236 m。把平台吸盘模型的 `吸盘中心落点` 按 `mount`（41 mm、rpy −90°/0/90°）粗略套进腕系，得到 ≈ (0.210, 0.043, −0.140) m，与 URDF 工具点相差约 0.11 m，数量级与 g1-kinematics README 说的“新末端比旧夹爪往下多伸 10 cm 以上”相符。**但工具模型 JSON 的坐标系约定（`axis`、`spin_deg`、`tilt_deg`、`boxes` 的坐标系）我没有读 `calib/tcp.py` / `tool_geom` 去确认**，所以这个 0.11 m 只能当“值得对一下”的提示，与用户的答复并不矛盾也不能证实。见 Q33 余项。
 
 ---
 
@@ -375,6 +379,22 @@ python3 scripts/arm_task_node.py --urdf ./g1_d.urdf --transform-source handeye -
 ### 12.9 作业平台载荷【C】
 
 现有 journal 只有三次节点启动产生的 `NODE/RESET/IDLE` 状态；没有任何作业平台请求样本，也没有消费方读取哪些状态字段的证据。**未核对**。
+
+**用户 2026-12-10 贴出的实际发布内容【用户】**（PICK，一条；PLACE、RESET 与统计仍待 Codex 第三轮 C3-01）：
+
+```
+{
+  "task_id": "task_0001",
+  "phase": "PICK",
+  "target_object": "XiongMao"
+  "target_height_m": 0.38
+}
+```
+
+- 只有 4 个键：`task_id`、`phase`、`target_object`、`target_height_m`；**没有** `language_instruction`、`arm_side`（→ 缺省 RIGHT）、`vision`、`params`。与现行节点读取的字段一致（`parse_request` fd7c511 L308-370）。
+- 粘贴件里 `"XiongMao"` 后缺一个逗号；我按粘贴笔误处理（照字面发出去的话，节点会按 `json.loads` 失败处理：`on_task_request` L262-269 → 状态 `REJECTED`、`error_code=INVALID_REQUEST`、`task_id="UNKNOWN"`）。conformance 夹具用补了逗号的版本。
+- **机器人侧排查（用户转述；三条我都对照 fd7c511 代码核对过，一致）**：①只发 `language_instruction`（PICK）：缺 `target_object` → 请求被拒（对应代码 L332-336：`ValueError` → `INVALID_REQUEST`）；②`PLACE/RELEASE`：被接受，`language_instruction` 被忽略；③两个字段都给：只用 `target_object`，`language_instruction` 无作用（两棵部署树 grep `language_instruction` 均 0 命中）。
+- **一个边角**：PICK 缺 `target_object` 但带 `params.target_torso` 或 `params.mock_torso` 时**会被接受**（`target_object` 自动变成 `debug_direct_target`，L332-334）；所以“只发语言字段就一定被拒”不适用于带这两个调试参数的请求。
 
 ### 12.10 Codex 回填里的转录错误（用到哪个，哪个要重核）
 

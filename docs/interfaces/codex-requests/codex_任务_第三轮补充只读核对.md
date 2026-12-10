@@ -17,6 +17,8 @@
 
 ## C3-01（P0）作业平台实际发来的命令样本（Q31）
 
+> **更新（2026-12-10，用户已贴出一条 PICK）**：用户贴了一条实际发布的 PICK，只有 `task_id`、`phase`、`target_object`、`target_height_m` 四个键（示例：`task_0001` / `PICK` / `XiongMao` / `0.38`）。所以下面第 3 步里 **PICK 请改为“核对是否与这条一致，并报告不一致的记录”**，把力气放在 **PLACE、RESET 以及其他 phase 的真实样本**和第 4 步的统计上。其余不变。
+
 背景：用户说作业平台“完全按说明发”，并且“发布记录可查”。第一轮在日志里没找到任何作业平台请求，所以请找到这个“发布记录”到底存在哪里。
 
 1. **找位置**（先只列名字、大小、mtime，不开文件）：Box 与 164 上，名字或路径里带 `publish`、`release`、`record`、`history`、`task_log`、`task_command`、`command_log`、`jobs` 的文件、目录、sqlite / jsonl / csv；`arm_web_console.py`（18090）读写的数据目录；`journalctl -u vision-arm-control-refactor`（只读，限最近 7 天，按 `target_object|language_instruction|"phase"|task_id` 过滤）；第二轮 C2-05 已经列过的日志位置不用重做，把它的结论引用过来即可。
