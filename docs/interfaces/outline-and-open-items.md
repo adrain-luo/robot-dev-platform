@@ -1,0 +1,248 @@
+# 接口规范 · 文档大纲 + 待确认项（第二版，已并入 2026-12-10 答复）
+
+> 状态：**草稿**。证据见 `inventory.md`；实机核对任务单见 `codex-requests/`。
+> 基线：见 inventory §0；所有结论带「仓库@分支」。Box 上实际运行内容：**未在 Box 核对**（已转成 Codex 任务）。
+> 不动的东西：心跳 50 ms / 250 ms、setpoint 有效期 100 ms、E-STOP/PAUSE、一机一写者、碰撞检查不是安全功能、默认 `--arm-backend dds` / `--motion-core inprocess`。本轮仍然只写文档，不写代码。
+
+## 0. 2026-12-10 你的答复，已按这样落实
+
+| # | 你说的 | 我怎么落实 |
+|---|---|---|
+| D1 | 现用字段是 `target_object`，`language_instruction` 已省略；docx 没更新 | 外部接口规范**以部署线为准**（`target_object`）。docx 照常转录成 Markdown，但页首标“已过期，仅作历史参考”，不一致清单里记为“字段重命名”（语义同为 YOLO label：SFY@main 的 `arm_task_node.py` L498 就是 `yolo_label = request.language_instruction`）。Q3 关闭 |
+| D2 | 此前做过“控制 + VLA”方案；期望 PICK 能做成**可切换路径/方案** | 规范里为 PICK 增加“策略（strategy）”的位置，现状只有 `vision_ik` 一种（VAC 与 SFY 两棵树 grep `vla` 都是 0 命中，**VLA 代码不在这两处**）。VLA 代码在哪里 → Codex 任务 C-08。切换器的具体形态 → 新增 Q24（你来定） |
+| D3 | class id 不同没关系；视觉侧有动态路由，按实际名称自动配置，测试页面也配了 | 同意，Q15 基本关闭：规范里**标签 = 路由配置给出的名称字符串，`model_id` 同带，`model_class_id` 只作调试字段**，不写 id 对照表，也不在规范里硬编码标签集合。唯一的提醒见 Q15 |
+| D4 | 手眼文件格式、路径可请 Codex 单独查实际使用 | 已写成 Codex 任务 C-01/C-02（只读）。结论回来前，规范里相关处标「未在 Box 核对」 |
+| D5 | 不确定的整理出来、需求传 Git、Codex 实机排查 | 本文 §2 把待确认项分成三类（你来定 / 交 Codex / 我继续纸面推进）；Codex 任务单在 `codex-requests/`。**推送到哪个仓库/分支见 Q25** |
+
+## 1. 文档大纲
+
+所有文档放 robot-dev-platform 本地草稿分支 `draft/interface-spec`（基于 safety/integration@7a64608）`docs/interfaces/` 下。每篇结构固定：**现状盘点 → 统一接口 → 现有实现如何适配 → 待确认项**；每个接口都有字段表、单位与坐标系、时序/超时/错误码、版本与兼容策略、最小示例。
+
+| 文件 | 内容 | 主要证据 | 依赖的待办 |
+|---|---|---|---|
+| `README.md` | 目的与范围；Mermaid 模块图（见 §1.2）；约定（SI 单位、四元数 xyzw、`frame_id` + 相机采集时间戳）；版本策略；索引；治理 | inventory §0、§8 | Q1、Q20 |
+| `external-arm-task-api.md` | ① docx 转录（页首标“已过期”，保留原文与示例，转义引号对照 XML 还原）；② **现行接口**：以 VAC@deployed/body-watch 为准的字段表、状态机、错误码集合；③ 不一致清单（§1.1）；④ **PICK 策略切换位**（D2）；⑤ 一致性测试规范 | inventory §1 | Q5、Q24 |
+| `conformance/` | 对 `parse_request` 与 `json_status` 的一致性测试**草稿**（pytest，不接 CI）；沿用 `tests/test_arm_side_interface.py` 的“桩模块 + `ArmTaskNode.__new__` + `parse_request`/`json_status`”做法，不需要 ROS2；固定向量 JSON | inventory §1.5 | — |
+| `perception.md` | §6 全部：三 provider 现状；统一 `Localizer.locate()` 请求/结果字段表；一次性无状态封装与需封装的内部状态；仲裁器（纯视觉优先、PnP 兜底，触发类别 + 配置键名）；结果必含项（provider、fallback 标志+原因、质量字段、`frame_id`、采集时间戳及来源、单位、标签+`model_id`）；**行为变化声明**与上机验证项；18081 冻结兼容层 + 并行新接口版本号；ROS2 自定义消息草案（由 g1_contracts stdlib 类型映射，代码块） | inventory §2 | Q12、Q13、Q14、Q15、Q21 |
+| `ik.md` | 输入（目标位姿、`frame_id`、TCP、起始 q、约束）→ 输出（q、残差、可达性、失败码、耗时）；5D/6D 约束模式；两实现映射 | inventory §3 | Q9、Q18 |
+| `trajectory.md` | “路点 + 时间 + 速度/加速度限”，对齐 `ArmPort.move(waypoints, durations, *, start_q, cancel, detour)` | inventory §4、§7 | Q19 |
+| `avoidance.md` | 两套实现盘点；统一障碍表示、碰撞查询、绕行规划、开关/降级语义；**明确不是安全功能** | inventory §5 | Q16、Q17 |
+| `calibration.md` | 手眼 canonical 格式；`HANDEYE_RESULT_PATH` 参数化；TCP 参考系；URDF 单一来源；与手眼差 ~2.5 cm 时以谁为准 | inventory §6 | Q6–Q10（含 Codex C-01～C-04） |
+| `skills-arm-port.md` | 现有 `ArmPort`（含 `home`、`joint_names`）、调用点、异常语义、技能导入边界；PICK 策略注册位置（只写位置，不重设计 ArmPort） | inventory §7 | Q24 |
+| `robot-model.md` | 关节名/限位/base_link/tip_link/相机链/碰撞几何；两套 `robot.json`/URDF 的关系 | inventory §3、§6.3 | Q10 |
+| `adapters.md` | 现有实现 → 统一接口的适配清单，含 mm→m、stereo_grid 回相机系（T⁻¹）、5D/6D、手眼格式互转 | 各篇“如何适配” | — |
+| `test-plan.md` | §7：给实习生的长期功能/系统测试计划（逐 provider 功能测试；感知→手眼→IK→轨迹→ArmPort 系统测试；离线回放与上机分开，上机须你人工授权；指标、记录格式、频率、通过/失败判据、谁在何时做；离线可做 vs 必须上机） | inventory §9 | Q22 |
+| `codex-requests/` | Codex 只读实机核对任务单（已写）；回填目录 `onbox-findings/` | — | — |
+| `inventory.md` | 原始证据（已完成并更新） | — | — |
+
+### 1.1 不一致清单（初稿；正文里编号并附证据）
+
+| # | docx（SFY docx，已过期） | VAC@deployed/body-watch | 备注 |
+|---|---|---|---|
+| I-1 | `rostopic pub`（ROS1） | ROS2 | 通信栈 |
+| I-2 | `language_instruction` | `target_object`（`parse_request` L414-484） | **字段重命名**，两者语义都是 YOLO label（SFY@main L498）；用户 2026-12-10 确认 |
+| I-3 | PICK = 调用 VLA 脚本 | 视觉 + IK（`skills/pick_task.py`） | 用户确认：VLA 方案曾做过、文档未更新；两棵树无 VLA 代码；→ Q24、C-08 |
+| I-4 | §4 状态表无 `message`，§7 示例有 | 输出 `message(=error_message)` | Q5 |
+| I-5 | 状态只有 5 个字段 | 另有 `stage, error_code, error_message, arm_side, vision_*, foreign_lowcmd_writer, lowstate_stale` | Q5 |
+| I-6 | `NOT_STARTED(0)` 是流程第一步 | 全树不发 0（仅 L53 定义；发的是 RUNNING/DONE/FAILED/REJECTED） | Q5 |
+| I-7 | `task_id` 原样回显 | 非法请求回 `"UNKNOWN"`（L362） | Q5 |
+| I-8 | phase = `RESET/PICK/PLACE` | 另有 `RELEASE/PUT_DOWN/SUCTION_PICK/CIGARETTE_PICK/RECOVER/E_STOP/ESTOP/PAUSE_CONTROL/RESUME_HOME` | Q5 |
+| I-9 | `language_instruction` 取值：名字、`"place cigarette"` | `target_object` 取值 = 视觉路由配置给出的名称；`params.target_torso/mock_torso` 可绕过视觉（记为 `debug_direct_target`） | 已由 D3 解决：取值域由路由配置定义，规范不枚举 |
+| I-10 | 只有 `RESET/PICK/PLACE`、无 `arm_side` | `arm_side`（缺省 RIGHT，接受 LEFT/RIGHT） | 新发现（`tests/test_arm_side_interface.py`），并入 Q5 |
+
+### 1.2 Mermaid 模块图（README 用）
+
+```mermaid
+flowchart LR
+  P[作业平台] -->|task_command / task_status| N[arm_task_node]
+  N --> ST{PICK 策略}
+  ST -->|vision_ik 现有| S[skills · ArmPort]
+  ST -.->|vla 预留| S
+  N --> L[Localizer 统一接口]
+  L --> A{仲裁}
+  A -->|优先| SF[stereo_feature<br/>YOLO 18081 stereo_plane]
+  A -->|优先| SG[stereo_grid<br/>DetectLocalize 适配]
+  A -->|兜底| PN[pnp_mono<br/>18081 center_xyz_mm]
+  L --> HE[手眼 T_cam2base]
+  HE --> IK[IK]
+  IK --> TJ[轨迹]
+  TJ --> AV[避障检查/绕行<br/>非安全功能]
+  AV --> S
+  S --> LS[租约 / 运控核心]
+  LS --> G[guardian: 唯一 lowcmd 写者]
+  G --> R[(G1/G1D)]
+```
+
+## 2. 待确认项（三类）
+
+**状态一览**（编号沿用第一版，方便对照）
+
+| Q | 主题 | 归类 | 说明 |
+|---|---|---|---|
+| Q1 | 治理 | **你定** | 连同 Q25 |
+| Q2 | Box 实际跑什么 | **Codex** C-01、C-05 | |
+| Q3 | 外部命令字段 | **已定**（D1） | — |
+| Q4 | PICK 语义 | **改写为 Q24** | — |
+| Q5 | 状态额外字段等 | 你定（不回复=按推荐） | |
+| Q6 | 手眼 canonical 格式 | Codex C-02（查事实）+ 你定（不回复=按推荐） | |
+| Q7 | 手眼 vs URDF 名义、默认值 | Codex C-02（查事实）+ 你定（上机） | |
+| Q8 | `HANDEYE_RESULT_PATH` | **Codex** C-01、C-02 | |
+| Q9 | TCP 参考系 | Codex C-03 + 你定（不回复=按推荐） | |
+| Q10 | URDF 单一来源 | Codex C-04 + **你定** | 哪份与实机一致只有你能答 |
+| Q11 | setpoint 100 vs 200 ms | Codex C-05（查事实）+ **你定** | 安全参数，我不擅自改 |
+| Q12 | 采集时间戳 | Codex C-06/C-07/C-10 + 不回复=按推荐 | |
+| Q13 | stereo_grid 适配 | 不回复=按推荐；新问题 Q26 | |
+| Q14 | 仲裁阈值 | 上机采集后你定 | |
+| Q15 | 标签词表 | **基本已定**（D3）；余项 Codex C-06 | |
+| Q16 | 是否读 g1-kinematics | **你定** | |
+| Q17 | 避障开/关/降级 | 不回复=按（修订后的）推荐 | |
+| Q18 | IK 约束模式 | 不回复=按推荐 | |
+| Q19 | 加速度限 | 不回复=按推荐 | |
+| Q20 | 版本策略 | 不回复=按推荐 | |
+| Q21 | YOLO 权威仓库 | Codex C-06（现场实际跑哪个）+ 你定 | |
+| Q22 | 测试计划授权与归档 | **你定** | |
+| Q23 | 未读范围 | **部分完成** | `技能层_设计.md`、`test_arm_side_interface.py` 已读；`architecture-review.md`（628 行）不读，除非你要；g1-kinematics 见 Q16 |
+| Q24 | **PICK 策略切换器的形态** | **你定**（新增） | |
+| Q25 | **需求传 Git：推到哪里** | **你定**（新增） | |
+| Q26 | **stereo_grid 现场是否用于生产抓取** | **你定**（新增） | |
+
+### 2.A 需要你来定
+
+**Q24 PICK 策略（路径/方案）切换器怎么设计？**（新增，来自 D2）
+- 问题：期望 PICK 能在“视觉 + IK”与“VLA”等方案间切换。切换位放在哪、叫什么、默认什么、未实现时怎么回？
+- 影响：外部接口的字段集合；技能层里是否需要“策略注册表”；一致性测试的期望值；VLA 方案若接入，必须与现有方案走**同一个手臂出口**（租约/ArmPort），否则会破坏“一机一写者”。
+- 你的推荐：
+  1. 请求顶层加**可选**字符串 `strategy`，缺省 `vision_ik`（= 现状，行为不变）；
+  2. docx 原有的 `language_instruction` 保留为**VLA 策略的自然语言指令**（可选，仅 `strategy=vla` 时使用，其余策略忽略），与 docx 原意一致，也不和 `target_object` 冲突；
+  3. 未知或当前部署未实现的策略 → `REJECTED` + `error_code=UNSUPPORTED_STRATEGY`（与现有 `UNSUPPORTED_TASK` 同风格）；
+  4. 状态里**加性可选**回显 `strategy`；
+  5. 所有策略共同遵守：只经 `ArmPort`/租约下发；任何退出路径都留下保持；不绕过速度/加速度/位置限；E-STOP/PAUSE 不能被策略覆盖；
+  6. 本轮只写接口，不写 VLA 实现；当前部署只有 `vision_ik`。切换点放节点分发层（`skills/pick_task.py` 之上），不改 `ArmPort`。
+
+**Q25 “需求传 Git”：Codex 任务单和这套文档推到哪里？**（新增）
+- 问题：你们现有的 Codex 任务单放在 VAC 的 `docs/codex_*.md`；规范文档按原任务放在 robot-dev-platform 本地草稿分支。原任务要求“不 push、不开 PR”，你这次说“需求传 Git”，我没有直接推。
+- 影响：Codex 读不到本地分支；推到 VAC 还是 RDP 决定谁来评审与合并。
+- 你的推荐：**把本轮三份文档推到 robot-dev-platform 的新分支 `draft/interface-spec`（只推这个分支、不开 PR、不动 main 和 safety/integration）**；Codex 任务单另外按你们惯例复制一份到 VAC 的 `docs/`（推到 VAC 的新分支，不动 `deployed/*`）。推送需要你点头，见本文末尾。
+
+**Q26 `stereo_grid` 现场是否已用于生产抓取？**（新增）
+- 问题：平台 `DetectLocalize` 只有前端能触发（points→calibrate→center），我不确定它现在是调试/演示用，还是已经喂给真实抓取。
+- 影响：它的“成熟度说明”怎么写；是否需要优先做一次性无状态封装；仲裁里它排在 `stereo_feature` 前还是后。
+- 你的推荐：规范里先按“**演示/调试级，未进生产闭环**”描述；你确认后改。
+
+**Q1 治理：评审与合并走哪条线？**
+- 问题：放同事的 `main` 走 PR，还是先留在你的 `safety/integration`（g1_contracts、guardian、motion core 只在这条线上）？
+- 影响：谁评审、`g1_contracts` 的 ROS2 消息映射第二轮往哪合、文档里契约版本写 1.3 还是 1.4。
+- 你的推荐：先留草稿分支，你审完合到 `safety/integration`；契约 1.3 上机稳定后，再整理成面向 `main` 的 PR。
+
+**Q10 URDF：哪份与实机一致？**（Codex C-04 只查“现场加载哪份”）
+- 问题：4 份副本不完全一致；RDP 多 `mid360_link`，升降关节参数不同（`LZ_ot_Joint` z 0.5275 vs 0.4603；`LZ_mt/LZ_it` 上限 0.21 vs 0.2141）；`models/g1_dex1_1/g1_d.urdf` 没有 `right_dex1_tool_link`。
+- 影响：谁是真实几何；目前只能说“torso 为根的右臂 + 相机链四份一致”。
+- 你的推荐：规范声明“本轮接口只依赖 torso 为根的臂 + 相机链”；请你回答升降哪份与实机一致，再定 canonical 放 `robot-dev-platform/robots/g1d/`。
+
+**Q11 setpoint 有效期：100 还是 200 ms？**（Codex C-05 查现场实际值）
+- 问题：guardian 与 VAC core 驱动是 100（D5）；`g1_contracts.StreamSetpoint.valid_for_ms` 默认 200。
+- 影响：直接用契约默认值的调用方比 D5 多容忍一倍的数据年龄。
+- 你的推荐：文档一律按 D5 = 100 ms，把 200 记为不一致；是否把 `g1_contracts` 默认改为 100 由你决定。
+
+**Q16 是否把 `adrain-luo/g1-kinematics` 纳入只读盘点？**
+- 问题：部署线避障规划器本体在这个仓库，不在你列的四个里，我没读。
+- 影响：`avoidance.md` 的统一碰撞查询/绕行规划接口需要它的真实 API，否则只能按 `AvoidancePathCheck` 外壳写。
+- 你的推荐：纳入，只读；你确认后我先补读再写 `avoidance.md`，其他文档不受影响。
+
+**Q22 测试计划：上机授权与归档**
+- 问题：上机测试怎么授权（谁批、什么形式）、记录放哪、实习生能做的离线范围。
+- 影响：`test-plan.md` 的流程章节。
+- 你的推荐：离线回放默认可做；任何上机项必须有你的书面授权条目（日期、项目、范围），并满足 CLAUDE.md 的“手臂机械支撑 + 有人能断电”；记录用 JSON Lines + 回放包放在实例目录，路径你定。
+
+**Q14 仲裁触发阈值**
+- 问题：纯视觉优先、PnP 兜底的触发条件（provider 不可用/超时/质量字段不过/差异过大）阈值怎么定。
+- 影响：影响上机行为。
+- 你的推荐：规范只定义触发**类别**与**配置键名**，不写数值；由 `test-plan.md` 里的上机项采集分布后你来定。
+
+### 2.B 交给 Codex 实机只读核对（任务单已写）
+
+| 任务 | 对应 Q | 要查的事实 | 优先级 |
+|---|---|---|---|
+| C-01 | Q2、Q8 | 每台 Box 部署的是哪棵树、哪个提交、怎么启动、启动脚本里那 3 个“解析器不认识的参数”实际有没有效 | P0 |
+| C-02 | Q6、Q7、Q8 | 实际 `--transform-source`、实际读取的手眼文件路径与格式、文件是否存在、谁产出谁拷贝 | P0 |
+| C-05 | Q2、Q11 | 实际 `--arm-backend`、guardian/core 是否在跑、有无多写者、setpoint 有效期实际值 | P0 |
+| C-06 | Q12、Q15、Q21 | 18081 跑的是哪个仓库/提交、`/config/model_router` 现状、运行时内参与基线（60.36 vs 59.76 mm）、数字类物体尺寸是否齐、时间同步 | P0 |
+| C-03 | Q9 | 实际 tip_link、有无 TCP 文件、IK 的 TCP 偏置 | P1 |
+| C-04 | Q10 | 节点实际加载的 URDF 哈希（只报“匹配哪份”，不判对错） | P1 |
+| C-08 | D2/Q24 | “控制 + VLA”方案的代码与启动方式在哪里 | P1 |
+| C-09 | Q3、Q5 | 作业平台实际发来的字段与取值（只查已有日志，不订阅话题） | P1 |
+| C-07 | Q12、Q13 | 18081 `/xyz`、`/pose` 实际响应字段采样（**需单独授权**） | P2 |
+| C-10 | Q12 | chrony/PTP 配置与偏差 | P2 |
+
+### 2.C 我继续纸面推进（不需要你回复）
+
+- 已完成：读完 `docs/技能层_设计.md`、`tests/test_arm_side_interface.py`，并入 inventory（避障语义“过渡动作被挡就绕行、其他动作被挡就拒绝”也因此入账）。
+- 下一步（你确认开始写正文后）：`external-arm-task-api.md` + `conformance/` 草稿 → `calibration.md`/`robot-model.md`（Codex 结果回来前标「未在 Box 核对」）→ `perception.md` → 其余。
+
+### 2.D 其余待确认项（建议直接按推荐；有异议再改）
+
+**Q5 状态里的额外字段、`NOT_STARTED`、`UNKNOWN`、多出来的 phase、`arm_side`**
+- 问题：见 I-4～I-8、I-10。
+- 影响：消费方是否必须忽略未知字段；`stage`/`error_code` 能不能当稳定契约。
+- 你的推荐：登记为“v1 加性可选字段，消费方必须忽略未知字段”；`message` 补进字段表（可选）；`error_code`、`stage` 取值集合单独成表并标“可能增加”；`NOT_STARTED` 保留但标“部署线不发”；`arm_side` 缺省 RIGHT 写明。
+
+**Q6 手眼 canonical 格式**（Codex C-02 先查现场实际）
+- 问题：扁平 `T_cam2base`（及顶层 `left.T_cam2base`）vs 平台命名 JSON `result.left.T_cam2base`；VAC 读不了后者（实跑 `KeyError`），`cloud_api.py` 读后者。
+- 影响：平台标定产物能否直接给部署线用。
+- 你的推荐：canonical = 平台命名 JSON（带样本、残差、来源），规范要求读取方向后向兼容扁平文件；第二轮在 VAC 加载器里加 `result.<eye>.T_cam2base` 读取（本轮不改）。
+
+**Q7 手眼实测 vs URDF 名义；`--transform-source` 默认值**
+- 问题：两者在 0.4–0.6 m 处差约 2.3–2.7 cm（我复现了）；默认是 `urdf`。
+- 影响：把默认改成 `handeye` 会改变实机行为。
+- 你的推荐：规范写“有有效手眼标定时以手眼为准；URDF 名义仅作无标定的降级，且必须在状态里告警”；默认值是否改动放进 6.6“行为变化声明”和上机验证项，不在本轮改。
+
+**Q9 TCP 参考系**
+- 问题：平台 `tcp_m` 在 `right_wrist_yaw_link` 系；部署线 TCP = `right_dex1_tool_link` 原点（零偏置），body-watch 没有读 TCP 文件的代码；平台吸盘 TCP 用 STL 名义值。
+- 影响：同一个 6D 目标，两条线的“末端点”不是同一个点，直接互换会差一个工具长度。
+- 你的推荐：规范里 TCP 必须显式写成 `(tip_link, tcp_m)` 二元组，禁止隐含；两条线各自声明、不互换；转换在适配层。
+
+**Q12 采集时间戳：来源与精度怎么声明**（Codex C-06/C-07/C-10 查现场）
+- 问题：YOLO@main 提供 `capture_timestamp_unix_s/capture_frame_id/timestamp_source/capture_timing_verified`，但时间是到帧时间、`capture_timing_verified` 为 false、时钟映射不确定度上限 20 ms；部署线读的顶层 `timestamp` 在 YOLO@main 响应里找不到来源；`stereo_grid` 没有时间戳。
+- 影响：手眼 + 机械臂运动期间的时间配准精度；仲裁器能否据此降级。
+- 你的推荐：统一结果带 `capture_stamp{t_unix_s, source ∈ {exposure, receipt, none}, uncertainty_s, verified}`；规范要求 provider 如实标注；`source=none` 的结果允许使用，但仲裁器记一次降级原因。
+
+**Q13 `stereo_grid` 适配方式**（与 Q26 联动）
+- 问题：①输出已含手眼（torso 系）；②取图与四点分开 HTTP、无共享帧号；③无后端一次性入口；④靠操作员 3 mm 抬升容差。
+- 影响：统一 Localizer 要求“相机系输出 + 手眼独立一步 + 无状态”。
+- 你的推荐：不改平台代码；适配层做 ①对平台输出应用 T⁻¹ 还原相机系、②单次请求内连续取两次并做一致性检查、③把前端 points→calibrate→center 序列封成无状态函数、④把 3 mm 容差内化为“前后稳定性检查”并作为质量字段输出。
+
+**Q15 标签词表（余项）**
+- 问题：D3 已定“名称由动态路由配置、规范不枚举”。仍有两处需知：①部署线 `pick_config.py` 的“每标签取哪个字段”规则表只写了 `XiongMao`/`Xizi_Liqun`，其他标签（含 20 个数字类）走回退顺序；②YOLO 的 PnP 尺寸表对没配置的类用默认尺寸，数字类是否都配了我没确认（Codex C-06）。
+- 影响：新增标签时 `pnp_mono` 的深度可能不准，但接口形状不受影响。
+- 你的推荐：规范只写“标签是不透明字符串 + `model_id`”；上面两点放进 `perception.md` 的“已知限制”，不进接口契约。
+
+**Q17 避障开/关/降级语义**（因 `技能层_设计.md` 步骤 C 而修订）
+- 问题：VAC 仅在 `--workspace-obstacles` 给出时检查，开启后“**过渡动作被挡 → 绕行；其他动作被挡 → 拒绝**”（2026-12-08 定）；RDP `configure(enabled, margin_m, detour, …)`，启用后外部源无数据则阻断。
+- 影响：统一接口里“被挡时怎么办”的表达。
+- 你的推荐：规范两态 `off`（不检查、不报错）/ `on`（失败即阻断，fail-closed，不得当作“无障碍”），加一项按动作类别的策略 `on_blocked ∈ {detour, reject}`（VAC：过渡动作 `detour`，其余 `reject`）；全文标注“不是安全功能，安全限由位置/速度/加速度限保证”。
+
+**Q18 IK 约束模式与单位**
+- 问题：VAC 是 5D（位置 + 接近轴，软容差，m/deg，dict）；RDP luo 是 6D 硬约束（1 mm/1°，mm/deg，元组）。
+- 影响：统一接口里约束怎么表达、容差默认值谁的。
+- 你的推荐：接口用 `constraint{position_tol_m, orientation{mode: full6d|axis_only|free, tol_rad}}`；VAC 映射为 `axis_only`（接近轴默认 `[0,0,-1]`），RDP luo 映射为 `full6d`；容差默认值由各实现声明；规范内全部用 m/rad，mm/deg 只在适配器里出现。
+
+**Q19 轨迹限值：加速度限**
+- 问题：部署线 `duration_with_speed_limit` 只限平均关节速度，没有加速度限；guardian 配置有 `max_velocity_rad_s 1.0 / max_acceleration_rad_s2 10.0`。
+- 影响：统一接口要求“速度/加速度限”，部署线不满足。
+- 你的推荐：接口里两项限值都必填；VAC 适配层声明“加速度限暂由 guardian 兜底”；是否在 VAC 里加加速度限是第二轮的**行为变化**，不在本轮。
+
+**Q20 版本策略与 ROS2 消息落点**
+- 问题：新接口（感知/IK/轨迹）的 `iface_version` 与 `g1_contracts.CONTRACT_VERSION=1.3` 的关系。
+- 影响：消息放哪个包、升版规则。
+- 你的推荐：新接口各自独立语义化版本（`perception.v1` 等），宽进严出、加字段不升主版本；第二轮并入 `g1_contracts` 时一次性升到 1.4；18081 的 `/xyz`、`/pose`、`/config/model_router` 冻结，新接口并行提供，不改旧路径。
+
+**Q21 YOLO 权威仓库**（Codex C-06 查现场实际跑哪个）
+- 问题：你列的 `adrain-luo/YOLO_YAN_COORDINATION@main` 是 2026-07-08 旧 fork；上游 `logeee/YOLO_YAN_COORDINATION@main`（2026-11-16）才有 model-router、`early_plan_timing`、`stereo_plane`。
+- 影响：18081 字段、`stereo_plane`、时间戳字段的证据来源。
+- 你的推荐：以上游 `logeee/...@main` 为准；Codex 查到现场实际跑的仓库/提交后以现场为准写“现状”。
+
+## 3. 写正文的顺序与自检
+
+顺序：`external-arm-task-api.md`（+ conformance 草稿）→ `calibration.md` + `robot-model.md` → `perception.md` → `ik.md` → `trajectory.md` → `avoidance.md` → `skills-arm-port.md` → `adapters.md` → `test-plan.md` → `README.md` → 一页总结。
+
+每篇完成后自检：每个字段有单位和坐标系；所有结论带 仓库@分支；不与上述“不动的东西”冲突；凡需要改行为的点只写进“行为变化声明/上机验证项”，不写成已决定；凡依赖现场事实的描述标「未在 Box 核对」直到 Codex 回填。

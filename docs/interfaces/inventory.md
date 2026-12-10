@@ -1,0 +1,273 @@
+# 接口规范 · 盘点（inventory）
+
+> 状态：**草稿，待用户确认后再写正文**。本文只记录证据（文件、行号、仓库@分支），不做设计结论。
+> 基线日期：2026-12-09。读取方式：只读 clone + git worktree；**未 SSH 到 Box，凡涉及“Box 上实际运行什么”一律标「未在 Box 核对」**。
+> 本轮没有启动任何机器人进程、没有碰硬件、没有改任何 `src/` `tests/`。我仅在本机跑过两类**离线**计算：手眼 JSON 加载器对两份 JSON 的读取、URDF 前向运动学差值（见 §9）。
+
+## 0. 缩写与基线
+
+| 缩写 | 仓库 | 本文使用的分支@提交 |
+|---|---|---|
+| VAC | `adrain-luo/vision_arm_control_refactor` | `deployed/body-watch@5057fbe`（2026-12-08，主基线）；对照 `deployed/avoidance-detour@0d10418`、`deployed/avoidance-gate@07dbea9`、`docs/claude-md@123dd6e`、`master@7502c9c` |
+| RDP | `adrain-luo/robot-dev-platform` | `safety/integration@7a64608`（2026-12-04，契约 1.3）；`main@e1e6657`（2026-11-30，同事基线） |
+| YOLO | `logeee/YOLO_YAN_COORDINATION` | `main@d7b4c04`（2026-11-16）；对照 `debug@c2c51ac`、`YOLO_Twoeyes@7dc107c` |
+| SFY | `suction-free-yaw-ik-pick-place` | `main@a97801f`（2026-06-25）；仅用于 docx 与历史对照 |
+
+**基线说明（需你确认，见待确认项 Q21）**：你列出的 `adrain-luo/YOLO_YAN_COORDINATION@main` 是 2026-07-08 的旧 fork（`13adf12`），没有 `docs/model-router-api.md`，也没有 `integrations/early_plan_timing/`。本文以上游 `logeee/YOLO_YAN_COORDINATION@main` 为准。`logeee/YOLO_Twoeyes` 作为独立仓库不可访问，但上游里有一个名为 `YOLO_Twoeyes` 的**分支**，我读的是这个分支。
+
+**本轮未读的分支**（只记录存在）：VAC 的 `active-tool`、`cmd-monitor`、`core-loop`、`drift-watch`、`end-effector-switch`、`phase0-gaps`、`feat/*`、`base/deployed-d6a5522`；RDP 的 11 个分支里除 `main` 与 `safety/integration` 外只做了 grep（见 §2.3）；SFY 的 `codex/*`。
+
+---
+
+## 1. 外部手臂任务接口（范围 A）
+
+### 1.1 文档契约（SFY docx `手臂控制模块任务接口 API 文档.docx`）
+
+已用 pandoc 转成 `/home/claude/work/arm_api_docx_raw.md`（234 行），正文转录放到 `external-arm-task-api.md`。要点：
+
+- 话题（ROS1 写法 `rostopic pub`）：`/arm_control/task_command` 入、`/arm_control/task_status` 出，类型 `std_msgs/String`，内容 JSON。
+- 命令字段（§4 表）：`task_id`（必填）、`phase`（必填，`RESET|PICK|PLACE`）、`language_instruction`（PICK 必填，表中说明为「给 VLA 的自然语言任务指令」，括号里写“香烟名”）。
+- phase 表：PICK =「调用 VLA 推理执行脚本」，PLACE =「调用固定放置动作」，RESET =「执行复位动作」。
+- 状态字段（§4 表）：`task_id`、`phase`、`exec_status`(int)、`status_text`、`timestamp`(float, Unix)。**表中没有 `message`**，但 §7 回显示例里有 `"message":"pickup process started"`。
+- `exec_status`：0 NOT_STARTED、1 RUNNING、2 DONE、3 FAILED、4 REJECTED。
+- 示例：PICK 的 `language_instruction` 用 `"XiongMao"`；PLACE 用 `"place cigarette"`；RESET 为空。
+- 约定（§9）：`task_id` 由作业平台生成并原样回显；`language_instruction` 仅承载 VLA 语义；首版不暴露 `robot_type/base_url/action_horizon/exe_steps/observation_horizon/output_dir/control_freq/chunk_pause`。
+- 转 Markdown 时注意：§6 的 `rostopic pub` 示例里的反斜杠转义引号，pandoc 转换后丢失，需对照 docx 原始 XML 还原（我已用 XML 抽取核对过第一条：`"data: '{\"task_id\":\"task_0001\",\"phase\":\"PICK\",\"language_instruction\":\"XiongMao\"}'"`）。
+
+### 1.2 SFY@main 的实现
+
+- `scripts/arm_task_node.py`：读取 `language_instruction` L349；PICK 缺失时拒绝 L357（`TaskRequest(task_id, phase, language_instruction, params, raw)` L359）；**`yolo_label = request.language_instruction.strip()` L498 —— 即在 SFY@main 里这个字段本来就是 YOLO label，不是 VLA 自然语言指令**。`README_zh.md` L240「代码支持按 `language_instruction` 选择 YOLO label」、L652「根据 language_instruction 选择 YOLO label」。
+- 对 VAC@deployed/body-watch 与 SFY@main 两棵树 grep `\bvla\b`：**0 命中**，即这两个仓库里都没有 VLA 执行代码；docx 里“PICK = 调用 VLA 推理执行脚本”在 SFY@main 也没有对应实现。
+- `README.md` L79 有命令示例。
+
+### 1.3 VAC@deployed/body-watch 的实现（`node/arm_task_node.py`，1075 行）
+
+| 项 | 证据 |
+|---|---|
+| 话题 | L43-44（`/arm_control/task_command`、`/arm_control/task_status`）；状态发布 `String` depth 20 L288，命令订阅 depth 10 L289 |
+| 支持的 phase | PICK 族 `{PICK, SUCTION_PICK, CIGARETTE_PICK}` L45；释放族 `{PLACE, RELEASE, PUT_DOWN}` L46；恢复族 `{RESET, RECOVER}` L47；急停族 `{E_STOP, ESTOP, PAUSE_CONTROL}` L48；`{RESUME_HOME}` L49 |
+| 状态码 | 0–4 同 docx，L53-57 |
+| 请求解析 | `parse_request` L414-484：读 `task_id`、`phase` 或 `task_type`、**`target_object`**、`params`（必须是 JSON 对象）、`arm_side`（缺省 RIGHT；`LEFT/RIGHT` 大小写不敏感；显式 null 与非字符串拒绝）、`target_height_m`（也可放 `params.target_height_m`，须有限数）、`vision{model_mode(auto|manual), yolo_model, expected_model_id}`（也接受同名平铺键）。PICK 缺 `target_object` 时：若 `params` 含 `DIRECT_TARGET_PARAM_KEYS`（如 `target_torso`/`mock_torso`）则把 `target_object` 记为 `"debug_direct_target"` 并跳过视觉，否则 `ValueError` → REJECTED/`INVALID_REQUEST` |
+| `language_instruction` | **在 body-watch 全树 grep 零命中** |
+| 状态输出 | `json_status` L119-139：`task_id, phase, arm_side, exec_status, status_text, stage, error_code, error_message, message(=error_message), timestamp=time.time()`；按需附加 `vision_request`、`vision_result`、`foreign_lowcmd_writer`、`lowstate_stale` |
+| 错误码（节点层） | `INVALID_REQUEST`（task_id 为 `"UNKNOWN"`）L362；`UNSUPPORTED_TASK` L370；`CONTROL_PAUSED` L378；`LOWSTATE_STALE` L389；`BUSY` L401/406；`CONTROL_FAILED` L536；`CANCELED` L682；`SUCTION_STATE_AMBIGUOUS` L690；`INTERNAL_ERROR` L701 |
+| 技能层错误码（`TaskError(stage, code)`） | `PLAN_AXIS_LINE/AXIS_LINE_PLANNING_FAILED`、`EXECUTION/EXECUTION_FAILED`、`PREPARE_ADJUST/EXECUTION_FAILED`、`PREPARE_ADJUST/SUCTION_FAILED`、`READ_POSE/POSE_READ_FAILED`、`SOLVE_IK/IK_FAILED`、`POSE_ADJUST/ADJUST_FAILED`、`SUCTION_PREFLIGHT/SUCTION_HEALTH_FAILED`、`HEIGHT_ADJUST/HEIGHT_ADJUST_FAILED`（grep `TaskError(` 汇总，行号见各文件） |
+| 执行器错误码（stage `COLLISION_CHECK`） | `COLLISION_PREDICTED` L67、`DETOUR_NOT_FOUND` L74、`PATH_BLOCKED_DURING_MOVE` L82、`BODY_WATCH_FAILED` L89、`COLLISION_CHECK_FAILED` L141（`execution/motion_executor.py`） |
+| `report(stage)` 出现过的 stage 字符串 | `AXIS_LINE_DIAGNOSE_DONE, DRY_RUN_RELEASE, HEIGHT_ADJUST, HEIGHT_ADJUST_DONE, HEIGHT_ADJUST_SKIPPED, HEIGHT_ADJUST_WARN, POSE_ADJUST, POSE_ADJUST_DONE, POSE_ADJUST_SKIPPED, PREPARE_ADJUST, READ_POSE, READ_POSE_SKIPPED_DIRECT_TARGET, SOLVE_IK, SUCTION_PREFLIGHT, USE_DIRECT_TARGET, VALIDATE_POSE`（grep `report("…")`，不含动态拼接的 stage） |
+| E-STOP 流程 | L521-526：保持 + 状态 DONE、stage `CONTROL_PAUSED`；`--arm-backend guardian/core` 时同时锁存 E-STOP |
+| 自动恢复不清 E-STOP | `run_recover(auto=True)` → `_reacquire_guardian("recover", clear_estop=not auto)` L559-560、L611-616；`run_recover(reset_request, auto=True)` L733 |
+| `STATUS_NOT_STARTED` | 只在 L53 定义，`publish_status` 的调用点只有 RUNNING（L520）/ DONE / FAILED / REJECTED（如 L362/370/526/531），没有任何地方发 0（grep）；REJECTED 的 stage 字面量是 `"REJECTED"` |
+
+### 1.4 与 docx 的差异线索（不一致清单素材，只记录）
+
+1. 通信栈：docx 示例用 `rostopic`（ROS1）；VAC 是 ROS2。
+2. 命令字段：docx `language_instruction`；VAC `target_object`（SFY@main 是 `language_instruction`，但取值就是 YOLO label，见 §1.2）。**2026-12-10 用户确认：现用字段是 `target_object`，`language_instruction` 已省略。**
+3. 状态字段：docx 表无 `message` 但示例有；VAC 额外输出 `stage, error_code, error_message, arm_side, …`。
+4. docx 的 PICK 是 VLA 脚本；VAC 是 视觉 + IK（`skills/pick_task.py`）；SFY@main 也是视觉路线。**2026-12-10 用户确认：此前做过“控制 + VLA”的方案，文档没更新；期望 PICK 做成可切换的路径/方案。** 两棵树里都没有 VLA 代码（§1.2），VLA 方案的代码位置交 Codex 查（任务 C-09）。
+5. `language_instruction` 取值混杂：示例里是名字（`XiongMao`/`Xizi_Liqun`）；YOLO 20 类模型的类名是数字串（见 §2.1）。
+6. `NOT_STARTED(0)` 在 docx 里是流程第一步，VAC 不发。
+7. phase 集合：VAC 比 docx 多 `RESUME_HOME/E_STOP/ESTOP/PAUSE_CONTROL/RELEASE/PUT_DOWN/SUCTION_PICK/CIGARETTE_PICK/RECOVER`。
+8. `task_id` 非法时 VAC 回 `"UNKNOWN"`，docx 约定“原样回显”。
+
+### 1.5 一致性测试基线候选
+
+`tests/test_arm_side_interface.py`（VAC@deployed/body-watch，240 行，已读）：用 `sys.modules` **桩模块**（numpy、`execution.*`、`hal.*`、`skills.pick_task`、`planning.*` 等）在不装 rclpy/numpy 的情况下导入 `node.arm_task_node`，再用 `ArmTaskNode.__new__(ArmTaskNode)` 直接调 `parse_request`，并断言 `json_status(...)` 输出的 `arm_side`、`vision_request/vision_result`；覆盖 `arm_side` 取值/大小写/非法值、旧 JSON 兼容、`vision` 嵌套与平铺别名、`manual` 模式需 `yolo_model`、既有 phase 仍可解析。它的 PICK 示例命令是 `{"task_id":"task_0001","phase":"PICK","target_object":"XiongMao"}`。→ `conformance/` 草稿可直接沿用这套“桩 + `parse_request` + `json_status`”的做法，不需要 ROS2 环境。`web_console/` 的命令同样使用 `target_object`。
+
+---
+
+## 2. 感知（Localizer，范围 B + §6）
+
+### 2.1 YOLO 18081（YOLO@main d7b4c04，冻结兼容层）
+
+**接口面**：`GET /xyz`、`POST /pose`、`GET|PATCH /config/model_router`、`/latest/{left,right}_input.jpg` 等调试图、`/health`、`/api/diagnostics`（`scripts/cigarette_pose_yolo_server.py`，路由表约 L2637-2661、L4522）。
+
+**响应结构（结果版本）**
+- `VISION_RESULT_SCHEMA_VERSION = 2`（L127）。`_attach_result_contracts`（约 L2150-2172）给结果附加：`schema_version`、`model_routing`、`model_provenance`、`detection`、`coordinate_contract`、`image_artifacts`、`error_contract`。
+- `coordinate_contract`（`_coordinate_contract` 约 L2103-2118）：`schema_version 1`、`frame_id`、`unit`（**`"mm"`**，L129）、`axis_convention`（`"x_right_y_down_z_forward"`，L130）、`calibration_id`（`sha256:` 内外参哈希）。
+- `detection`（约 L2075-2100）：`schema_version 1`、`model_class_id`、`label`、`display_name`、`confidence`、`raw_detection_index`、`selected_candidate_index`。
+- 顶层兼容字段（`_compact_pose` 约 L2308 起）：`ok, exit_code, center_xyz_mm, x_mm, y_mm, z_mm, center_above_xyz_mm, range_from_left_camera_mm, left, right, stereo, stereo_plane, left_depth_mm, optical_axis_depth_mm, selected_orientation, requested_yolo_label, selected_yolo_label, selected_yolo_class_id, selected_yolo_confidence, vertical_up_unit_xyz, top_plane_camera_to_vertical_deg, object_top_size_mm, object_box_size_mm, near_edge_midpoint_xyz_mm, box_head_point_xyz_mm, box_head_point_above_xyz_mm …`；`server{request_id, elapsed_ms}`。
+
+**时间与帧**
+- `pose_fields(timing)`（`scripts/vision_capture_timing.py` L38-48）：`frame = "left_camera_optical"`、`capture{…}`、`capture_timestamp_unix_s`、`capture_frame_id`、`timestamp_source`（默认 `"unavailable"`）、`frame_received_timestamp_unix_s`、`capture_timing_verified`（只有为 `True` 才为真）。
+- `integrations/early_plan_timing/README.md`：时间戳为**到帧时间**（`teleimager.after_get_frame`），**不是曝光时间**；`capture_timing_verified` 目前为 false；时钟映射不确定度上限 20 ms。
+- 服务端在 `cigarette_pose_yolo_server.py` 里没有顶层 `timestamp` 键（grep `"timestamp"`/`["timestamp"]` 无命中；`cigarette_pose_optical_api.py` 同样无命中）。**部署线 `vision_driver` 读的是 `result.get("timestamp")`（VAC L266）**，在 YOLO@main 的响应里我没有找到它的来源 → 实机上它可能恒为 `None`；这一点未在 Box 核对（Q12）。
+- 部署线 `frame` 取 `result.get("frame", "camera_depth_optical_frame")`（VAC `hal/vision_driver.py` L265）；YOLO@main 会返回 `left_camera_optical`，两个字符串不同。
+
+**`stereo_plane`（`cigarette_pose_optical_api.py::_stereo_plane_block` L326-409）**
+`available, method="feature_epipolar_ransac", frame="left_camera_optical", coordinate_system, center_xyz_mm, x_mm, y_mm, z_mm, depth_mm, range_from_left_camera_mm, direction_unit_xyz, corner_xyz_mm, top_plane_normal_xyz, top_plane_camera_to_vertical_deg, long_axis_unit_xyz, num_features, num_matches, num_inliers, inlier_ratio, plane_rms_mm, epipolar_rms_px, inlier_depth_range_mm, baseline_mm`；失败时返回 `None`（缺图/缺四点/缺标定/纹理不足），文档称此时“调用方透明回退到其他方法”。另有 `vs_left_mono`、`vs_stereo_corner` 对比块（L2058-2077）。`docs/YOLO_18081_LATEST_METHOD.md` 同。
+- 分支对照：`stereo_plane` 在 `main` 的 `cigarette_pose_optical_api.py` 9 处、服务端 2 处；`YOLO_Twoeyes` 9 / 1；`debug` 0 / 0（即 debug 分支没有 stereo_plane）。
+
+**质量字段（文档建议的机器可判）**：`docs/cigarette_pose_optical_api.md` L958-982「判断结果是否可信」列出 `ok, quality.left_reprojection_ok, quality.right_consistency_ok, left_reprojection_error_px, depth_delta_mm, warnings, point_adjustments`；经验规则：优先信 `center_xyz_mm / range_from_left_camera_mm / left_depth_mm`。**`stereo_plane` 自己的质量字段**（`inlier_ratio, plane_rms_mm, epipolar_rms_px, num_inliers`）不在这个列表里。
+
+**模型路由 `/config/model_router`**：`docs/model-router-api.md`，`schema_version 2`、`revision`、`default_model`、`label_routes`、`models[]{classes[{model_class_id,label}]}`、`labels[]`；冲突返回 409 `MODEL_ROUTER_CONFLICT`；机器 `192.168.40.56 / .57:18081`。
+
+**模型与标签（直接解析 `.pt` 内的 pickle 字节码取类名，没有 import torch、没有反序列化）**
+
+| 模型文件（YOLO@main/models） | 类数 | 类名（id→name） |
+|---|---|---|
+| `YanHe20class.pt` | 20 | 0:`31019915` 1:`43010159` 2:`48013265` 3:`33013189` 4:`42013109` 5:`33013181` 6:`42013086` 7:`42013085` 8:`34063141` 9:`34063140` 10:`34063147` 11:`42013097` 12:`42013096` 13:`34063142` 14:`42013075` 15:`34063136` 16:`34063135` 17:`48090225` 18:`48090217` 19:`48090201`（与 `docs/yolo_topface_detector_module.md` L39 一致） |
+| `Liqun_Xiongmao_202605.pt` | 2 | 0:`Xizi_Liqun` 1:`XiongMao` |
+| `cigarette_yolo11m.pt` | 6 | 0:`BaiYan` 1:`Xizi_Liqun` 2:`LiQunYangGuangZunZhongZhi` 3:`YangGuangLiQun` 4:`HuangShan` 5:`XiongMao` |
+
+观察：**同一个标签在不同模型里 class id 不同**（`XiongMao` 在第二个模型是 1，在第三个是 5；`Xizi_Liqun` 是 0 vs 1）。所以 `model_class_id` 单独不能当跨模型的稳定标识，必须和 `model_id` 配对，或者以标签字符串为准。
+
+**物体尺寸（影响 PnP 深度）**：`config/cigarette_pose_runtime.json` 的 `object_sizes`（单位 mm）含 `BaiYan, HuangShan, LiQunYangGuangZunZhongZhi, XiongMao(161×95×40), Xizi_Liqun(280×89×20), YangGuangLiQun …`；`_object_box_size_for_result`（server 约 L2176 起）当标签不在尺寸表里时用 `DEFAULT_OBJECT_SIZE_MM`。20 个数字类的尺寸表项我没有逐个确认（打印被截断）→ **数字类的 PnP 尺寸是否有配置：未核对**。
+内参/立体：同文件 `intrinsics`、`intrinsics_right`、`stereo`（`baseline_mm 60.36`，`updated_at 2026-06-25`）；而 VAC 的 `calib/handeye/stereo_calibration.yaml` 基线 ≈59.76 mm。**两个基线数值不同**（运行时配置 vs 标定文件）。
+
+### 2.2 VAC@deployed/body-watch 的消费端（`hal/vision_driver.py`）
+
+- `OpticalPoseResult` L28-37、`VisionRequest` L40-46（含 `model_mode, yolo_model, expected_model_id`）。
+- 重试 5 次 L90；`select_optical_pose_xyz` L328-365：按标签规则取字段，否则依次回退 `center_xyz_mm`、`box_head_point_above_xyz_mm`、`center_above_xyz_mm`（L346），再 `x_mm/y_mm/z_mm`（L350）、`center_xyz_m`（L353）、`x/y/z`（L356）；mm→m 在 L255。
+- `validate_expected_model_id` L176-191；mock 实现 L377-387。
+- **不读 `stereo_plane`**：对 body-watch 全树 grep `stereo_plane` 零命中。
+- `planning/pick_config.py`：标签规则只有 `XiongMao`/`Xizi_Liqun` → `center_xyz_mm`（L72-81）；18081 URL L38；`BASE_FRAME=torso_link` L12、`CAMERA_LINK=d435_link` L13、`TIP_LINK=right_dex1_tool_link` L15。
+- Localizer 缝：`skills/pick_task.py` `PickPorts.read_pose: Callable[[str, Optional[tuple], Dict], Any]` L59-66；`_read_pose` L238-257；`vision_summary` L294-314（`model_id/model_path/selected_label/selected_class_id`）。节点里 `read_pose` 接到 `VisionDriver.read_pose(VisionRequest)`（约 L761）。
+
+### 2.3 RDP 的 stereo_grid（`DetectLocalize`）
+
+文件：`src/robot_platform/perception/detect_localize.py`（RDP@safety/integration，569 行；main 同名）。
+
+- 有状态类 `DetectLocalize` L208-569（字段 L212-228）；常量 `GRID_N=10, PLANE_MAX_MM=20, MISS_MAX_FRAC=0.2, RANSAC_ITERS=300, RANSAC_INLIER_MM=8, GRID_REJECT_MM=10`。
+- `acquire_points` L271-381：需要已激活的手眼结果（否则报错“先调用一组手眼结果”）；GET `/pose`（超时 25 s）取 `point_adjustments.left_yolo/right_yolo.points_px` 的 4 点；**随后分别** GET `/latest/left_input.jpg`、`/latest/right_input.jpg`（各 12 s）——**两张图和四点之间没有共享 frame id 或采集时间戳**；SGBM 经 `he._matcher_for(he._calib_yaml(cfg))`；右网格用单应映射到左；**手眼 T 在内部应用（L342-346），输出在 `torso_link` 系**。
+- `calibrate` L395-507：RANSAC 平面（丢弃 >20 mm）、投影、转 torso、`_grid_reject`、面中心；元数据 `plane_rms_mm, plane_max_mm, plane_kept*, plane_dropped*, center_fit{n_obs, grid_center_ij, fit_rms_mm, fit_max_mm, span_rows, span_cols}`。
+- `extract_center` L509-569：输出 `center_m`（torso 系，米）。
+- 6.2a 结论（在 RDP 全部 11 个分支 grep `acquire_points|extract_center|DetectLocalize|api/detect`）：调用方只有 `web/routes.py::_detect`（safety/integration L244-252：`/api/detect/points|calibrate|center|clear`）、`web/app.py`（构造 L97）、`web/api/points.py` L51、`web/api/state.py` L339、前端 `11-detect.js` L58/100/106/111 与 `12-workflow.js` L256/261/267。`/api/detect/grab` 属于 `calib/handeye/service.py` L117。`tasks/` 与 `perception_worker` 不引用。→ **没有后端的一次性入口**。
+- 流程由前端串：`12-workflow.js::wfDgStepDetect`（约 L248-295）依次 points→calibrate→center；操作员级保护 `WF_DG_LIFT_TOL_MM = 3`（L21、L275）：检测期间升降移动 >3 mm 则中心作废。
+- `body.query` 可透传 `/pose` 的可选参数（`debug_port.py` `_pose_url_with_params` L173-190、`_parse_pose_extra` L135、`_debug_base` L124、`_DEBUG_HOSTS` L18）。
+- 仅 G1D：`perception/cloud_api.py` L99。`cloud_api.py` L301-313 `_left_cam_to_torso`：读 `cfg["active_result"]` → `doc["result"]["left"]["T_cam2base"]`（嵌套、全局 active 状态）。
+
+---
+
+## 3. IK
+
+| 项 | VAC@deployed/body-watch | RDP@safety/integration |
+|---|---|---|
+| 位置 | `planning/ik_planner.py`、`ik_5d_suction_solver.py`、`ik_5d_suction_slsqp_optimizer.py`、`urdf_robot_model.py` | `tasks/luo_ik.py`（233 行）、`tasks/ik_worker.py`、`tasks/spatial_points.py` |
+| 约束 | 5D：目标位置 + 接近轴（默认 `[0,0,-1]`），SLSQP 软容差 | **6D 全位姿硬约束**，`POS_TOL_MM=1.0`、`ORI_TOL_DEG=1.0`（L31-32）；可选 `free_axis` |
+| 默认容差 | `build_default_solver` L54-70：`max_iter 240, pos_tol 0.003 m, axis_tol_deg 5.0, dq_max 0.05`；`solve_ik_for_targets` L409 SLSQP 默认 `pos_tol 0.01 m, axis_tol_deg 30, min_limit_margin 0.15, max_total_delta 2.2, maxiter 300, ftol 1e-6` | `LIMIT_MARGIN 0.05, W_DELTA 1, W_CENTER 0.3, LUO_BUDGET_S 1.5`（L36） |
+| 入口签名 | `solve(q_init, target_position_base, target_axis_base=[0,0,-1])`（`ik_5d_suction_solver.py` L287）；`solve_ik_for_targets` 返回 dict `q_pregrasp, q_grasp, q_lift, …` | `solve_tcp_pose_ik_luo(model, q0, tcp_m, target_m, R_target, *, extra_seeds, n_random=8, n_ok_stop=2, time_budget_s, free_axis) -> (q, pos_err_mm, ori_err_deg)`（L50-71） |
+| 结果 | dict：`success, q_solution, pos_error(m), axis_error_deg, iterations, failure_reason`；失败时 SLSQP 版再加 `optimizer_success, safe_candidate, max_abs_delta_q, norm_delta_q, min_joint_limit_margin, cost, cost_terms` | 元组，误差单位 **mm / deg**；无容差内解时返回最优残差，由调用方判断（L228-233） |
+| TCP | `suction_tcp_offset_local = zeros`（`ik_5d_suction_slsqp_optimizer.py` L37、L76）→ TCP = `right_dex1_tool_link` 原点；末端轴本地 `[1,0,0]`、接近轴 `[0,0,-1]`；body-watch 代码里**没有读取 TCP 文件的路径**（部署脚本传了 `--tcp-calibration-path`，见 §6.2） | `tcp_m` 在 **tip_link = `right_wrist_yaw_link`** 系下（`spatial_points.py::_tcp_pose_jac` L387-400：`pos = t_fk + R_fk @ tcp`） |
+| 模式分派 | `PickPlanner._plan_worker`（`pick_planner.py` L113，变换分支 L120-137） | `solve_pose_ik_by_mode(mode, …)`：`single` / `robust` / `luo`（`spatial_points.py` L342-372） |
+| 运行方式 | 规划线程 `plan_async` | `ik_worker.py` 起子进程，`RESULT_TIMEOUT_S=30`；回退进程内会饿死 100 Hz 环（2026-11-11 实测），环境变量 `RDP_IK_INPROCESS=1` |
+| 机器人模型 | `URDFRobotModel(urdf_path, base_link, tip_link)`（`urdf_robot_model.py` L102，fk L219，jacobian L223，joint_limits L183） | `robots/g1d/robot.json` + `urdf_fk.py` |
+
+`robots/g1d/robot.json`：`base_link torso_link`；`arms.right.tip_link = right_wrist_yaw_link`，`motor_indices 22-28`，`home_q [0.2,-0.25,0,0.9,0,-0.1,0]`；相机 `d435_link`（备注为名义安装，手眼标定后由标定得出 3D；下俯约 47.6°）。
+
+---
+
+## 4. 轨迹
+
+- 技能层统一入口：`ArmPort.move(waypoints, durations, *, start_q=None, cancel, detour=False)`（VAC `skills/ports.py` L21-26）。
+- 时间律：`planning/motion_profile.py`（smoothstep）；`duration_with_speed_limit` **只限平均关节速度，没有加速度限**；`segment_samples`、`detour_segments` L63-85。
+- `planning/axis_line_trajectory.py::plan_axis_line_to_joint_goal` L109 → `AxisLineTrajectoryPlan(success, trajectory, diagnostics)`；默认 `cartesian_step 0.005 m, max_joint_step 0.08 rad, pos_tol 0.003, line_tol 0.005, axis_angle_tol_deg 15`。
+- `planning/planning_budget.py`：`PlanningBudget, GuardedModel, TCPModel`。
+- 采样 200 Hz（`--command-rate-hz 200`），`--max-joint-speed 0.4`（节点默认，L932；core 路径租约带自己的限速 D3，现场 1.0 见 `core_arm_driver.py` 文档串）。
+- 平台侧限值：guardian 配置 `max_velocity_rad_s 1.0`、`max_acceleration_rad_s2 10.0`（RDP `g1_guardian/configs/g1d.json` L191-192）；`LeaseRequest.max_speed_rad_s` 钳制 0.02–1.0（`g1_contracts/motion.py` L124-144）；`StreamSetpoint`、`GoalRequest(path, timeout_ms, allow_detour, check, external, externals)`（L156-217）。
+- 执行器（VAC）：`execution/motion_executor.py` 保持不变式文档串 L7-12、路径检查说明 L13-25；`PATH_CHECK_HOLD_SLICE_S=0.05` L60；`_MoveWatch` L93-134；绕行处理约 L447-491。`execution/arm_port.py::ExecutorArmPort` L14-47；`execution/lease_executor.py::LeaseMotionExecutor`（core 后端：hold = 给核发 goal，不开线程）。
+
+---
+
+## 5. 避障（两套实现）
+
+### 5.1 VAC@deployed/body-watch（外部依赖 `g1_kinematics`）
+
+- `planning/avoidance_check.py`：`AvoidancePathCheck` L63-111（`__call__(path) -> None | reason`、`detour`、`watch`）、`BodyWatch` L114-144、`WATCH_PERIOD_S = 0.04` L30、`_NO_ROUTE_CODES` L32、`NoDetour` L35。
+- 依赖外部仓库 `adrain-luo/g1-kinematics`（AvoidancePlanner：盒子 + 机身凸包，OMPL RRT-Connect；“adopted 2026-12-04”）——**不在你列的四个仓库内，本轮未读**（Q16）。
+- 障碍输入 `planning/workspace_obstacles.py`：JSON `schema_version 1`，`frame`（如 `AGV_link`），`boxes[{name, center_m, size_m, frame?}]`；注释写明“owner decided 2026-12-07: fixed boxes, not perception output”（L3-5）。
+- 开关：仅在 `--workspace-obstacles` 给出时启用路径检查（`arm_task_node.py` L259、L973-982）；执行器在启用后失败走 `COLLISION_CHECK_FAILED` 等错误码（§1.3）。
+- 语义（`docs/技能层_设计.md` 步骤 C，VAC@deployed/body-watch）：障碍物用工作空间里固定的方块（负责人 2026-12-07 定）；**默认关**（给了 `--workspace-obstacles` 才开）；开了以后：**过渡动作被挡就绕行**（负责人 2026-12-08 定），**其他动作被挡就拒绝**。
+- **body-watch 里没有 `planning/path_gate.py`**（只有 `tests/test_path_gate.py`）。
+
+### 5.2 RDP@safety/integration
+
+- `collision/guard.py::CollisionGuard` L68：`configure(enabled, margin_m[clip 0..0.1], detour, backend, planner, external)` L203-246；`check_move(arm, q_from, q_to, others, external=True)` L362-431（关闭时返回 `{"checked": False}`；抛 `CollisionBlocked`；选了外部源但无数据 → **阻断，绝不当作“无障碍”**）；`plan_move(arm, q_from, q_to, others, limits, budget_s=4.0, external)` L433-476 → `{"path": [..., goal] | None, "reason", "ms"}`。
+- `collision/planner.py`（RRT-Connect + shortcut / OMPL）、`model.py`、`coal_model.py`、`tool_geom.py`、`geometry.py`、`setup.py`；每连杆胶囊 `robots/g1d/collision.json`（`tools/fit_collision.py` 生成，2026-11-17）。
+- 障碍表示：`torso_link` 系体素占据栅格，米；来源 `SRC_LIDAR=1`、`SRC_CAMERA=2`（`perception/obstacles.py` L1-6），`obstacle_engine.py`、`obstacle_api.py`、`lidar*.py`、`perception_worker.py`（子进程）。
+- 不是安全功能：RDP@safety/integration `CLAUDE.md` L19 明写“碰撞检查不是安全功能（不稳定、客户现场关闭）；安全功能是位置、速度、加速度限”；`GoalRequest.check` 与 `external` 字段在契约里（`external` 取 `True/False/"touch"`）。
+
+---
+
+## 6. 标定产物、TCP、URDF
+
+### 6.1 手眼（eye-to-hand，`T_cam2base`：相机→`torso_link`）
+
+| 文件 | 内容 | 能否被 VAC loader 读 |
+|---|---|---|
+| `VAC/calib/handeye/handeye_result_left.json`（扁平） | `eye=left, base_link=torso_link, tip_link=right_wrist_yaw_link`，method `park`，23 样本，`t_cam2base_m [0.0555, 0.0316, 0.4372]`，残差平移均值 3.03 mm / 最大 7.26 mm，旋转均值 0.56° / 最大 1.07°；`intrinsics_yaml` 指向 robot-dev-platform 路径 → 平台产出 | **能**（顶层 `T_cam2base`） |
+| `VAC/calib/handeye/双目侧身20261112.json`（平台命名 JSON） | `result.left.T_cam2base` | **不能**：`KeyError`（实跑加载器验证，数值与扁平文件一致） |
+| `VAC/calib/handeye/stereo_calibration.yaml` | 640×480，基线 ≈59.76 mm | — |
+
+- 加载器 `planning/transforms.py`：`_select_handeye_payload` L86-98 只接受顶层 `T_cam2base` 或顶层 `left.T_cam2base`；`load_handeye_transform` L101-135 要求 `base_link == target_frame`、旋转正交到 1e-4；`optical_to_d435_link` L16-19（`[x,y,z]_opt → [z,−x,−y]`）、`load_urdf_transform` L52。
+- **路径硬编码**：`pick_config.HANDEYE_RESULT_PATH = /home/robot/vision_arm_control_refactor/calib/handeye/20261112_164528_right/handeye_result_left.json`（L17-19）；`pick_planner.py` L89 通过全局变量使用。
+- 默认变换来源：`DEFAULT_TRANSFORM_SOURCE = "urdf"`（`pick_config.py` L16），CLI `--transform-source` 选项 `urdf|handeye`，**默认 `urdf`**（`arm_task_node.py` L894-898）。
+- RDP：`calib/handeye/README.md`：eye-to-hand，输出 `T_cam2base`（相机→`torso_link`），末端链 = wrist_yaw（无工具链接），“不要拷旧项目右手 `right_dex1_tool_link` 的 `T_cam2base` 数值”；结果存实例目录 `calib/handeye/{name}.json`（`results.py`）；`cloud_api.py` 读嵌套 `result.left.T_cam2base`。
+
+### 6.2 TCP 与启动脚本
+
+- RDP `calib/tcp.py`：保存文档 L277-287 `{name, saved_at, arm, tip_link, base_link:"torso_link", note, n, samples, result}`，`result.tcp_m/tcp_mm/fixed_point_m`（L208-210）；存于实例目录 `calib/tcp/{name}.json`。`tcp_m` 在 `right_wrist_yaw_link` 系。
+- VAC 实际末端：`--tip-link right_dex1_tool_link`（`arm_task_node.py` L904）；平台的 TCP 是吸盘 TCP（STL 名义）。两者不是同一个点。
+- `VAC/deploy/start_arm_task_node_refactor.sh` L11-19 传 `--ik-kinematics-mode`、`--tcp-calibration-path`、`--handeye-result-path`（路径 `/home/robot/yx/calib/result/hand_eye/handeye_result_left.json`）→ **`build_arg_parser()` 不认识这三个参数**（用 `parse_known_args` 的 unknown 列表验证）。`docs/consolidation/phase1_20261014/MERGE_DECISIONS.md` L64 提到“从 G/R2 保留 `--handeye-result-path`，R1 用全局路径”。→ **Box 上实际跑的是哪棵树/哪些参数：未在 Box 核对。**
+- body-watch 的 argparse 里**没有 `--motion-core`**（只有 `--arm-backend dds|guardian|core`，默认 `dds`，L937-944）。你的 §2 里提到的 `--motion-core inprocess` 是 RDP 侧（`CLAUDE.md`）。
+
+### 6.3 URDF
+
+| 副本 | sha256（前 8） | 说明 |
+|---|---|---|
+| VAC `body-watch` 根目录 `g1_d.urdf` | `80d39893` | 924 行，LF；与 SFY@main 字节一致 |
+| VAC `body-watch` `models/g1_dex1_1/g1_d.urdf` | `a2b90963` | 含手指关节，**没有 `right_dex1_tool_link`** |
+| VAC `master` | `ca41e0e4` | 语义同 body-watch 根目录 |
+| RDP `robots/g1d/g1_d.urdf`（main 与 safety/integration 相同） | `7a58cbe8` | 932 行，CRLF |
+
+语义对比（根目录 vs RDP）：RDP 多一个 `mid360_link/mid360_joint`；升降参数不同（`LZ_ot_Joint` z `0.5275` vs `0.4603`；`LZ_mt/LZ_it` 上限 `0.21` vs `0.2141`）。**以 `torso_link` 为根的右臂链（7 关节的名字、限位、FK）和 `torso_link`↔`d435_link` 变换完全一致（差 0.0）。** 所以“两份 URDF 内容一致”只对这条臂 + 相机链成立。
+
+---
+
+## 7. 技能层 ArmPort（只记录，不重设计）
+
+`skills/ports.py` Protocol L13-48：`joint_names`、`read_q` L18、`move(waypoints, durations, *, start_q=None, cancel, detour=False)` L21-26、`hold(q, seconds, *, cancel)` L28、`rest(q, reason)` L31、`take_over(reason)` L34、`enter_hold(reason) -> ndarray` L37、`safe_hold(reason)`（永不抛异常）L40、`check_cancel(cancel)` L43、**`home(*, cancel, on_stage, reason)` L46**（比你列的清单多一个）；`SuctionPort` L51。
+
+使用点：`skills/pick.py`（`take_over("new_pick")`、`move` ×6、`hold`、`rest`、`safe_hold("pick_aborted")`）、`skills/place.py`（`safe_hold`、`check_cancel`、`home`）、`skills/pick_task.py` L212。`skills/errors.py::TaskError(stage, error_code, msg)` L6-10；`skills/options.py::MotionExecutionOptions` L28-46。
+
+设计文档 `docs/技能层_设计.md`（161 行）：技能只经端口办事，不碰 DDS/hal；换实现时技能不改；**任何退出路径都留下保持**；不新增写入者、不改时间律与任何限速/增益/超时；技能不得导入 `hal`、`node`、`execution`、`rclpy`、`unitree_sdk2py`、`paramiko`（`tests/test_skills_import_rules.py` 用 AST 检查）。文档里 `ArmPort.move` 的签名还没有 `detour`，代码里已有（L21-26）——文档落后于代码。
+
+实现：`execution/arm_port.py::ExecutorArmPort`（DDS 后端，`move → _execute_trajectory(..., allow_detour=detour)` L25-26）、`execution/lease_executor.py::LeaseMotionExecutor`（core）；驱动：`hal/core_arm_driver.py`（`VALID_FOR_MS = 100`，L43；D3/D4/D5 说明在文档串）、`hal/guardian_arm_driver.py`、`hal/base_adjust_driver.py`（18084 `/adjust`、`adjust_right_entry(label…)`、validate L161-210）。
+
+---
+
+## 8. 运控核心 / guardian / 租约（契约 1.3，只记录汇合点）
+
+- `src/g1_contracts/motion.py`：`CONTRACT_VERSION="1.3"` L33-34；`Resource` L37-43；`Verdict` L46；`Reason` L52-65；`SafetyState` L68-74；`Stamp(t_ns, host, uncertainty_ns)` L111-120；`LeaseRequest` L124-144；`StreamSetpoint` L156-175（**`valid_for_ms` 默认 200**；`derived_from: Stamp`）；`GoalRequest` L179-217；`Ack` L228；`MotionState` L240。
+- `wire.py`：`HEARTBEAT_PERIOD_MS=50`、`HEARTBEAT_TIMEOUT_MS=250`（L72-73）；`message()` 加 `v/type/seq`（L95-101）；解码遇到别的版本就拒绝（L121-122）。
+- `docs/阶段2a_运控核心进程.md`：**尚未上机**；socket `/run/g1-motion/core.sock`（+`estop.sock`）；D3 租约限速（1.2）、D4 腰锁 200/4、D6 直连后端无 WatchdogSec；2b = 把 VAC 改成 `--arm-backend core`。
+- **setpoint 有效期出现 100 与 200 两个数**：guardian UDP 客户端默认 `valid_for_ms=100`（`g1_guardian/client.py` L139、`hw/backends/guardian.py` L35 `SETPOINT_VALID_MS=100`、guardian README L51；配置下限/上限 10/1000 ms，`configs/g1d.json` L202-203）；`g1_contracts.StreamSetpoint` 默认 **200**（`motion.py` L165、`wire.py` L270、`g1_motion_client/client.py` L111、`control/motion_core.py` L780）；VAC `core_arm_driver.py` 显式传 100（D5）。你的约束里 100 ms 是用户决定，所以只记录、不改（Q11）。
+- RDP `CLAUDE.md`（49 行）安全不变式 1–6；VAC `docs/claude-md` 分支 `CLAUDE.md`（26 行）三条不变式（掉臂、E-STOP 不被自动恢复清除、单写者）。
+
+---
+
+## 9. 我自己跑过 / 算过的东西（均为离线、只读）
+
+1. **手眼加载器**：用 VAC `load_handeye_transform` 读两份 JSON：扁平 OK；命名 JSON `KeyError`。
+2. **URDF 名义 vs 手眼**（`T_torso_optical`）：原点差 `[−0.0021, 0.0141, 0.0074] m`（范数 0.016 m），旋转差 1.57°；在光轴深度 0.4/0.5/0.6 m 处位置差 ≈ 0.0226/0.0244/0.0269 m → 复现你说的“~2.5 cm”。
+3. **URDF 哈希与语义差**（§6.3）。
+4. **`build_arg_parser()` 的 unknown 参数**（§6.2）。
+5. **`.pt` 类名**：解析 pickle 字节码取 `names`，未执行任何反序列化（§2.1）。
+
+---
+
+## 10. 尚未核对 / 本轮没读
+
+- Box 上实际运行的代码树、实际启动参数、`transform-source` 实际取值、`HANDEYE_RESULT_PATH` 指向的文件是否存在 —— **未在 Box 核对**。
+- `adrain-luo/g1-kinematics`（避障规划器本体）；VAC `deployed/avoidance-gate` / `avoidance-worker` 与 `deployed/body-watch` 的完整 diff（只确认 body-watch 历史链：5057fbe ← 0d10418 detour ← 454eb74 ← 07dbea9 ← b1b0dc6 ← 67bc5cc ← cb2cd69 core route ← 16481fc motion_profile）。
+- `docs/architecture-review.md`（628 行，`docs/claude-md` 分支）。（`docs/技能层_设计.md` 与 `tests/test_arm_side_interface.py` 已于 2026-12-10 读完。）
+- YOLO `docs/cigarette_pose_optical_api.md`（1306 行）只读了标题与“可信度”节；`YOLO_Twoeyes` 与 `debug` 分支只做了 `stereo_plane` 计数与目录对照。
+- 20 个数字类各自的物理尺寸配置。
+- RDP 其余 9 个分支只 grep 了 Localizer 调用点。
+
+---
+
+## 11. 团队惯例（Codex 任务单）
+
+- VAC@deployed/body-watch 的 `docs/` 下已有 4 份 `codex_*.md`（如 `codex_支线任务_IK_Cpp化速度验证spike.md`）：中文，结构为「定位说明 / 严格范围边界（只做·不做）/ 步骤 1…n / 报告要求」，并强调“如实报告，不要为了让结论好看而改测试方式”。
+- `docs/handoff/CODEX_HANDOFF_20261014_160603.md`：记录过一次对现场机的**只读**检查，并写明“真实运动、服务重启、部署、网络/DDS 调参都必须重新取得现场授权”；部署模板里有硬编码凭据默认值 → 回传结果时必须脱敏。
+- 本轮的 Codex 任务单沿用这套格式，见 `codex-requests/`。
