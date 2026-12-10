@@ -1,0 +1,1441 @@
+diff --git a/config/cigarette_pose_runtime.json b/config/cigarette_pose_runtime.json
+index dafd325..7291d10 100644
+--- a/config/cigarette_pose_runtime.json
++++ b/config/cigarette_pose_runtime.json
+@@ -1,75 +1,128 @@
+ {
+   "intrinsics": {
+-    "focal_px": 275.06,
+-    "fx": 275.06,
+-    "fy": 275.39,
+-    "cx": 305.71,
+-    "cy": 268.34,
++    "focal_px": 271.24105714599966,
++    "fx": 271.24105714599966,
++    "fy": 271.2233731622491,
++    "cx": 323.9713918189793,
++    "cy": 249.899111580397,
+     "dist_coeffs": [
+-      0.05998239,
+-      -0.07112947,
+-      -0.00037432,
+-      0.00015172,
+-      0.01724672
++      0.06710122405938916,
++      -0.08577871167264556,
++      8.236529366865213e-05,
++      -0.00037102719252834603,
++      0.023688865820717924
+     ]
+   },
+   "intrinsics_right": {
+-    "fx": 274.29699860633724,
+-    "fy": 274.5716080713627,
+-    "cx": 289.7163405945703,
+-    "cy": 274.4892508669222,
++    "fx": 273.22496844694757,
++    "fy": 273.40126636945797,
++    "cx": 329.46233124680543,
++    "cy": 278.6468741022616,
+     "dist_coeffs": [
+-      0.06292257512401175,
+-      -0.07717484464783685,
+-      -0.000405354779537882,
+-      -6.950375556195126e-05,
+-      0.019962308624586825
++      0.06892024963287585,
++      -0.0849415308259182,
++      -0.0002449025994370266,
++      -0.0005178493851461795,
++      0.02256405604296652
+     ]
+   },
+   "stereo": {
+     "R": [
+-      0.9999894645490015, -0.0003277421704581474, -0.0045785779529227705,
+-      0.0003166332803252618, 0.999997005213778, -0.0024267894101095465,
+-      0.004579359602289118, 0.002425314112632168, 0.9999865735684094
++      0.9999475009313137,
++      -0.00020251261126400246,
++      0.010244724001298458,
++      0.00024272086132538857,
++      0.9999922728605315,
++      -0.003923685233521674,
++      -0.010243850243144864,
++      0.003925965851934733,
++      0.9999398233515482
+     ],
+     "T": [
+-      -60.344309287998804,
+-      0.03722203208654747,
+-      -1.5162441446193704
++      -59.850814227660095,
++      -0.08489835918905245,
++      1.6796457581406183
+     ],
+-    "baseline_mm": 60.36
++    "baseline_mm": 59.87
+   },
+-  "updated_at": "2026-06-25T10:40:12",
++  "updated_at": "2026-11-19T14:39:07",
+   "object_sizes": {
+     "BaiYan": {
+       "length_mm": 160.0,
+       "width_mm": 95.0,
+-      "height_mm": 20.0
++      "height_mm": 20.0,
++      "cigarette_id": "BaiYan",
++      "name": "BaiYan"
+     },
+     "HuangShan": {
+       "length_mm": 161.0,
+       "width_mm": 95.0,
+-      "height_mm": 20.0
++      "height_mm": 20.0,
++      "cigarette_id": "HuangShan",
++      "name": "HuangShan"
+     },
+     "LiQunYangGuangZunZhongZhi": {
+       "length_mm": 161.0,
+       "width_mm": 95.0,
+-      "height_mm": 20.0
++      "height_mm": 20.0,
++      "cigarette_id": "LiQunYangGuangZunZhongZhi",
++      "name": "LiQunYangGuangZunZhongZhi"
+     },
+     "XiongMao": {
+-      "length_mm": 161.0,
+-      "width_mm": 95.0,
+-      "height_mm": 40.0
++      "length_mm": 165.0,
++      "width_mm": 100.0,
++      "height_mm": 77.0,
++      "cigarette_id": "XiongMao",
++      "name": "熊猫烟"
+     },
+     "Xizi_Liqun": {
+       "length_mm": 280.0,
+       "width_mm": 89.0,
+-      "height_mm": 20.0
++      "height_mm": 77.0,
++      "cigarette_id": "Xizi_Liqun",
++      "name": "西子利群"
+     },
+     "YangGuangLiQun": {
+       "length_mm": 161.0,
+       "width_mm": 95.0,
+-      "height_mm": 20.0
++      "height_mm": 20.0,
++      "cigarette_id": "YangGuangLiQun",
++      "name": "YangGuangLiQun"
++    },
++    "hetianxia": {
++      "length_mm": 171.0,
++      "width_mm": 104.0,
++      "height_mm": 75.0,
++      "cigarette_id": "hetianxia",
++      "name": "hetianxia"
++    },
++    "kuanzhai": {
++      "length_mm": 170.0,
++      "width_mm": 102.0,
++      "height_mm": 72.0,
++      "cigarette_id": "kuanzhai",
++      "name": "kuanzhai"
++    },
++    "liqun": {
++      "length_mm": 149.0,
++      "width_mm": 95.0,
++      "height_mm": 66.4,
++      "cigarette_id": "liqun",
++      "name": "liqun"
++    },
++    "zhonghua": {
++      "length_mm": 161.0,
++      "width_mm": 95.0,
++      "height_mm": 20.0,
++      "cigarette_id": "zhonghua",
++      "name": "zhonghua"
++    }
++  },
++  "yolo_model": "models/yanhe20261030gongchangceshi.pt",
++  "model_router": {
++    "default_model": "models/yanhe20261030gongchangceshi.pt",
++    "label_routes": {
++      "31019915": "models/yanhe20261030gongchangceshi.pt"
+     }
+   }
+ }
+diff --git a/scripts/cigarette_pose_yolo_server.py b/scripts/cigarette_pose_yolo_server.py
+index dc44590..f30c051 100644
+--- a/scripts/cigarette_pose_yolo_server.py
++++ b/scripts/cigarette_pose_yolo_server.py
+@@ -20,6 +20,7 @@ import subprocess
+ import sys
+ import threading
+ import time
++import uuid
+ from dataclasses import dataclass
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from pathlib import Path
+@@ -102,12 +103,14 @@ class ServerConfig:
+
+
+ POSE_LOCK = threading.Lock()
+-RUNTIME_CONFIG_LOCK = threading.Lock()
++RUNTIME_CONFIG_LOCK = threading.RLock()
+ RUNTIME_INTRINSICS: dict[str, float] | None = None
+ RUNTIME_INTRINSICS_RIGHT: dict[str, Any] | None = None
+ RUNTIME_STEREO: dict[str, Any] | None = None
+ RUNTIME_YOLO_MODEL: str | None = None
+ RUNTIME_OBJECT_SIZES_MM: dict[str, dict[str, Any]] | None = None
++MODEL_REGISTRY_CACHE: dict[str, Any] = {"signature": None, "models": []}
++MODEL_REGISTRY_LOCK = threading.Lock()
+ REQUEST_COUNTER = 0
+ REQUEST_COUNTER_LOCK = threading.Lock()
+ CAMERA_RESOLUTION_LOCK = threading.Lock()
+@@ -120,6 +123,32 @@ CAMERA_RESOLUTION_MODES = {
+     "low": {"label": "标定模式", "eye_width_px": 640, "eye_height_px": 480, "fps": 30},
+     "high": {"label": "高清预览", "eye_width_px": 1920, "eye_height_px": 1080, "fps": 15},
+ }
++MODEL_ROUTER_SCHEMA_VERSION = 2
++VISION_RESULT_SCHEMA_VERSION = 2
++COORDINATE_FRAME_ID = "left_camera_optical"
++COORDINATE_UNIT = "mm"
++COORDINATE_AXIS_CONVENTION = "x_right_y_down_z_forward"
++MAX_MODEL_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
++MODEL_UPLOAD_JOBS: dict[str, dict[str, Any]] = {}
++MODEL_UPLOAD_JOBS_LOCK = threading.Lock()
++MAX_MODEL_UPLOAD_JOBS = 100
++
++
++class ModelRouterConflictError(RuntimeError):
++    def __init__(self, expected_revision: str, current_revision: str) -> None:
++        super().__init__(
++            f"model router revision conflict: expected {expected_revision}, current {current_revision}"
++        )
++        self.expected_revision = expected_revision
++        self.current_revision = current_revision
++
++
++class ModelUploadConflictError(RuntimeError):
++    def __init__(self, filename: str, existing_model_id: str, uploaded_model_id: str) -> None:
++        super().__init__(f"model filename already exists with different content: {filename}")
++        self.filename = filename
++        self.existing_model_id = existing_model_id
++        self.uploaded_model_id = uploaded_model_id
+
+
+ def _classify_error(exc_or_text: Any) -> str:
+@@ -152,11 +181,57 @@ def _classify_error(exc_or_text: Any) -> str:
+     return "INTERNAL_ERROR"
+
+
++def _error_contract(error_code: Any, message: Any) -> dict[str, Any] | None:
++    code = str(error_code or "").strip().upper()
++    text = str(message or "").strip()
++    if not code and not text:
++        return None
++    if not code:
++        code = _classify_error(text)
++    stage_by_code = {
++        "CAMERA_NO_FRAME": "capture",
++        "CAMERA_SERVICE_UNAVAILABLE": "capture",
++        "CAMERA_NOT_FOUND": "capture",
++        "CAMERA_FRAME_FORMAT_INVALID": "capture",
++        "REQUESTED_LABEL_NOT_FOUND": "detection",
++        "NO_YOLO_DETECTION": "detection",
++        "NO_TARGET_OR_POINTS": "detection",
++        "KEYPOINTS_INSUFFICIENT": "keypoints",
++        "PNP_REPROJECTION_TOO_HIGH": "pose",
++        "STEREO_MATCH_FAILED": "stereo",
++        "MODEL_INCOMPATIBLE": "model_load",
++        "MODEL_LOAD_FAILED": "model_load",
++        "CUDA_OUT_OF_MEMORY": "inference",
++        "MODEL_ROUTER_CONFLICT": "configuration",
++        "BAD_REQUEST": "request",
++    }
++    retryable_codes = {
++        "CAMERA_NO_FRAME",
++        "CAMERA_SERVICE_UNAVAILABLE",
++        "NO_YOLO_DETECTION",
++        "NO_TARGET_OR_POINTS",
++        "KEYPOINTS_INSUFFICIENT",
++        "PNP_REPROJECTION_TOO_HIGH",
++        "STEREO_MATCH_FAILED",
++        "CUDA_OUT_OF_MEMORY",
++        "MODEL_ROUTER_CONFLICT",
++    }
++    return {
++        "schema_version": 1,
++        "code": code,
++        "message": text or code,
++        "stage": stage_by_code.get(code, "internal"),
++        "retryable": code in retryable_codes,
++    }
++
++
+ def _error_payload(exc_or_text: Any, *, request_id: str | None = None, elapsed_ms: float | None = None) -> dict[str, Any]:
++    error_code = _classify_error(exc_or_text)
+     payload: dict[str, Any] = {
+         "ok": False,
+-        "error_code": _classify_error(exc_or_text),
++        "error_code": error_code,
+         "error": str(exc_or_text),
++        "error_contract": _error_contract(error_code, exc_or_text),
+     }
+     if request_id:
+         payload["request_id"] = request_id
+@@ -219,6 +294,26 @@ def _model_file_info(model_path: str | Path) -> dict[str, Any]:
+     return dict(info)
+
+
++def _canonical_json_sha256(value: Any) -> str:
++    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
++    return hashlib.sha256(encoded).hexdigest()
++
++
++def _model_provenance(model_path: str | Path) -> dict[str, Any]:
++    info = _model_file_info(model_path)
++    labels = _yolo_class_names(model_path) if info.get("exists") else []
++    classes = [{"model_class_id": index, "label": str(label)} for index, label in enumerate(labels)]
++    sha256 = str(info.get("sha256") or "")
++    return {
++        "schema_version": 1,
++        "model_id": f"sha256:{sha256}" if sha256 else None,
++        **info,
++        "class_count": len(classes),
++        "classes": classes,
++        "class_map_sha256": _canonical_json_sha256(classes),
++    }
++
++
+ def _safe_float(value: Any) -> float | None:
+     try:
+         number = float(value)
+@@ -335,6 +430,10 @@ OVERRIDE_TYPES: dict[str, type] = {
+     "yolo_conf": float,
+     "yolo_imgsz": int,
+     "yolo_mask_threshold": float,
++    "yolo_model": str,
++    "model": str,
++    "model_path": str,
++    "model_mode": str,
+     "yolo_select": str,
+     "yolo_index": int,
+     "yolo_label": str,
+@@ -779,6 +878,171 @@ def _yolo_model_config_payload(config: ServerConfig) -> dict[str, Any]:
+     }
+
+
++def _model_router_runtime_config(config: ServerConfig) -> dict[str, Any]:
++    raw = _read_runtime_config_data(config).get("model_router")
++    if not isinstance(raw, dict):
++        raw = {}
++    default_model_raw = raw.get("default_model")
++    default_model = _model_path_for_config(default_model_raw) if default_model_raw else _effective_yolo_model(config)
++    raw_routes = raw.get("label_routes")
++    routes: dict[str, str] = {}
++    if isinstance(raw_routes, dict):
++        for raw_label, raw_model in raw_routes.items():
++            label = str(raw_label or "").strip()
++            model_value = raw_model.get("default_model") if isinstance(raw_model, dict) else raw_model
++            if label and model_value:
++                routes[label] = _model_path_for_config(str(model_value))
++    return {"default_model": default_model, "label_routes": routes}
++
++
++def _model_router_revision(router: dict[str, Any]) -> str:
++    material = {
++        "default_model": str(router.get("default_model") or ""),
++        "label_routes": {
++            str(label): str(model)
++            for label, model in sorted(dict(router.get("label_routes") or {}).items())
++        },
++    }
++    return f"sha256:{_canonical_json_sha256(material)}"
++
++
++def _model_registry(config: ServerConfig) -> list[dict[str, Any]]:
++    available = _available_yolo_models(config)
++    signature_items: list[tuple[str, int | None, int | None]] = []
++    for model_path in available:
++        resolved = _resolve_yolo_model_path(model_path)
++        try:
++            stat = resolved.stat()
++            signature_items.append((str(resolved), int(stat.st_mtime_ns), int(stat.st_size)))
++        except OSError:
++            signature_items.append((str(resolved), None, None))
++    signature = tuple(signature_items)
++    with MODEL_REGISTRY_LOCK:
++        if MODEL_REGISTRY_CACHE.get("signature") == signature:
++            return [dict(item, labels=list(item.get("labels") or [])) for item in MODEL_REGISTRY_CACHE["models"]]
++
++    models: list[dict[str, Any]] = []
++    for model_path in available:
++        resolved = _resolve_yolo_model_path(model_path)
++        labels = _yolo_class_names(resolved)
++        provenance = _model_provenance(resolved)
++        models.append(
++            {
++                "path": _model_path_for_config(resolved),
++                "name": resolved.name,
++                "exists": resolved.exists(),
++                "labels": labels,
++                "class_count": len(labels),
++                "classes": provenance.get("classes", []),
++                "model_id": provenance.get("model_id"),
++                "sha256": provenance.get("sha256"),
++                "size_bytes": provenance.get("size_bytes"),
++                "mtime": provenance.get("mtime"),
++                "class_map_sha256": provenance.get("class_map_sha256"),
++            }
++        )
++    with MODEL_REGISTRY_LOCK:
++        MODEL_REGISTRY_CACHE["signature"] = signature
++        MODEL_REGISTRY_CACHE["models"] = models
++    return [dict(item, labels=list(item.get("labels") or [])) for item in models]
++
++
++def _model_router_config_payload(config: ServerConfig) -> dict[str, Any]:
++    router = _model_router_runtime_config(config)
++    models = _model_registry(config)
++    default_model = str(router["default_model"])
++    explicit_routes = dict(router["label_routes"])
++    support: dict[str, list[str]] = {}
++    for model in models:
++        model_path = str(model["path"])
++        for raw_label in model.get("labels") or []:
++            label = str(raw_label)
++            support.setdefault(label, [])
++            if model_path not in support[label]:
++                support[label].append(model_path)
++
++    labels: list[dict[str, Any]] = []
++    for label in sorted(set(support) | set(explicit_routes)):
++        supported_models = support.get(label, [])
++        if label in explicit_routes:
++            selected_model = explicit_routes[label]
++            route_source = "configured_label_default"
++        elif default_model in supported_models:
++            selected_model = default_model
++            route_source = "global_default_supports_label"
++        elif supported_models:
++            selected_model = supported_models[0]
++            route_source = "first_supporting_model"
++        else:
++            selected_model = default_model
++            route_source = "configured_route_without_discovered_support"
++        labels.append(
++            {
++                "label": label,
++                "display_name": _label_display_name(label),
++                "default_model": selected_model,
++                "supported_models": supported_models,
++                "route_source": route_source,
++            }
++        )
++    return {
++        "ok": True,
++        "schema_version": MODEL_ROUTER_SCHEMA_VERSION,
++        "config_path": str(config.runtime_config_path),
++        "revision": _model_router_revision(router),
++        "default_model": default_model,
++        "label_routes": explicit_routes,
++        "models": models,
++        "labels": labels,
++        "label_count": len(labels),
++    }
++
++
++def _select_request_yolo_model(config: ServerConfig, overrides: dict[str, Any]) -> dict[str, Any]:
++    requested_label = str(
++        overrides.get("label") or overrides.get("yolo_label") or overrides.get("yolo_class_name") or ""
++    ).strip()
++    requested_model = str(
++        overrides.get("yolo_model") or overrides.get("model") or overrides.get("model_path") or ""
++    ).strip()
++    mode = str(overrides.get("model_mode") or ("manual" if requested_model else "auto")).strip().lower()
++    if mode not in {"auto", "manual"}:
++        raise ValueError("model_mode must be auto or manual")
++    if mode == "manual":
++        selected_model = _validate_yolo_model_path(requested_model or _effective_yolo_model(config))
++        return {
++            "mode": "manual",
++            "requested_label": requested_label or None,
++            "requested_model": requested_model or None,
++            "selected_model": selected_model,
++            "reason": "request_manual_override",
++            "supported_models": [],
++        }
++
++    router = _model_router_config_payload(config) if requested_label else None
++    if router is not None:
++        route = next((item for item in router["labels"] if item["label"] == requested_label), None)
++    else:
++        route = None
++    if route is not None:
++        selected_model = str(route["default_model"])
++        reason = str(route["route_source"])
++        supported_models = list(route["supported_models"])
++    else:
++        selected_model = str((router or _model_router_runtime_config(config))["default_model"])
++        reason = "global_default_no_label" if not requested_label else "global_default_unknown_label"
++        supported_models = []
++    selected_model = _validate_yolo_model_path(selected_model)
++    return {
++        "mode": "auto",
++        "requested_label": requested_label or None,
++        "requested_model": None,
++        "selected_model": selected_model,
++        "reason": reason,
++        "supported_models": supported_models,
++    }
++
++
+ def _normalize_size_label(label: Any) -> str:
+     return str(label or "").strip()
+
+@@ -961,6 +1225,7 @@ def _runtime_config_payload(config: ServerConfig) -> dict[str, Any]:
+         "stereo_effective": _effective_stereo(config),
+         "stereo_available": _effective_stereo(config) is not None,
+         "yolo_model": _yolo_model_config_payload(config),
++        "model_router": _model_router_config_payload(config),
+         "object_sizes": _object_size_config_payload(config),
+         "note": "pose/xyz/debug requests can still override these values with fx/fy/cx/cy query or JSON fields",
+     }
+@@ -1123,7 +1388,38 @@ def _serve_stereo_config(handler: BaseHTTPRequestHandler, config: ServerConfig)
+     _json_response(handler, 200, _runtime_config_payload(config))
+
+
+-def _uploaded_yolo_model_path(handler: BaseHTTPRequestHandler) -> str:
++def _normalized_upload_id(value: Any) -> str:
++    candidate = str(value or "").strip()
++    if candidate and len(candidate) <= 128 and all(ch.isalnum() or ch in "-_." for ch in candidate):
++        return candidate
++    return str(uuid.uuid4())
++
++
++def _record_model_upload(upload_id: str, **updates: Any) -> dict[str, Any]:
++    with MODEL_UPLOAD_JOBS_LOCK:
++        current = dict(MODEL_UPLOAD_JOBS.get(upload_id) or {})
++        current.update(updates)
++        current["upload_id"] = upload_id
++        current["updated_at"] = round(time.time(), 3)
++        MODEL_UPLOAD_JOBS[upload_id] = current
++        while len(MODEL_UPLOAD_JOBS) > MAX_MODEL_UPLOAD_JOBS:
++            oldest = next(iter(MODEL_UPLOAD_JOBS))
++            MODEL_UPLOAD_JOBS.pop(oldest, None)
++        return dict(current)
++
++
++def _model_upload_status(upload_id: str) -> dict[str, Any] | None:
++    with MODEL_UPLOAD_JOBS_LOCK:
++        value = MODEL_UPLOAD_JOBS.get(upload_id)
++        return dict(value) if isinstance(value, dict) else None
++
++
++def _uploaded_yolo_model_path(handler: BaseHTTPRequestHandler) -> tuple[str, dict[str, Any]]:
++    content_length = int(handler.headers.get("Content-Length") or 0)
++    if content_length <= 0:
++        raise ValueError("model upload body is empty")
++    if content_length > MAX_MODEL_UPLOAD_BYTES:
++        raise ValueError(f"model upload exceeds {MAX_MODEL_UPLOAD_BYTES} bytes")
+     form = cgi.FieldStorage(
+         fp=handler.rfile,
+         headers=handler.headers,
+@@ -1139,26 +1435,66 @@ def _uploaded_yolo_model_path(handler: BaseHTTPRequestHandler) -> str:
+     filename = Path(str(field.filename)).name
+     if not filename.lower().endswith(".pt"):
+         raise ValueError("uploaded model must be a .pt file")
++    upload_id = _normalized_upload_id(form.getfirst("upload_id") or handler.headers.get("X-Upload-ID"))
++    _record_model_upload(upload_id, state="RECEIVING", filename=filename, bytes_received=0)
+     target_dir = MODELS_DIR
+     target_dir.mkdir(parents=True, exist_ok=True)
+     target_path = target_dir / filename
+-    tmp_path = target_dir / f".{target_path.stem}.upload_{int(time.time())}.pt"
+-    with tmp_path.open("wb") as f:
+-        while True:
+-            chunk = field.file.read(1024 * 1024)
+-            if not chunk:
+-                break
+-            f.write(chunk)
++    tmp_path = target_dir / f".{target_path.stem}.upload_{upload_id}.pt"
++    bytes_received = 0
+     try:
++        with tmp_path.open("wb") as f:
++            while True:
++                chunk = field.file.read(1024 * 1024)
++                if not chunk:
++                    break
++                bytes_received += len(chunk)
++                if bytes_received > MAX_MODEL_UPLOAD_BYTES:
++                    raise ValueError(f"model upload exceeds {MAX_MODEL_UPLOAD_BYTES} bytes")
++                f.write(chunk)
++        _record_model_upload(upload_id, state="VALIDATING", bytes_received=bytes_received)
+         _validate_yolo_model_path(tmp_path)
++        uploaded = _model_file_info(tmp_path)
++        uploaded_model_id = f"sha256:{uploaded.get('sha256')}"
++        if target_path.exists():
++            existing = _model_file_info(target_path)
++            existing_model_id = f"sha256:{existing.get('sha256')}"
++            if existing.get("sha256") == uploaded.get("sha256"):
++                tmp_path.unlink(missing_ok=True)
++                job = _record_model_upload(
++                    upload_id,
++                    state="DONE",
++                    model_path=_model_path_for_config(target_path),
++                    model_id=existing_model_id,
++                    idempotent=True,
++                )
++                return _model_path_for_config(target_path), job
++            raise ModelUploadConflictError(filename, existing_model_id, uploaded_model_id)
+         tmp_path.replace(target_path)
+-    except Exception:
++        MODEL_FILE_INFO_CACHE.pop(str(tmp_path.resolve()), None)
++        provenance = _model_provenance(target_path)
++        job = _record_model_upload(
++            upload_id,
++            state="DONE",
++            model_path=_model_path_for_config(target_path),
++            model_id=provenance.get("model_id"),
++            idempotent=False,
++        )
++        return _model_path_for_config(target_path), job
++    except Exception as exc:
+         try:
+             tmp_path.unlink(missing_ok=True)
+         except Exception:
+             pass
++        error_code = "MODEL_NAME_CONFLICT" if isinstance(exc, ModelUploadConflictError) else _classify_error(exc)
++        _record_model_upload(
++            upload_id,
++            state="FAILED",
++            bytes_received=bytes_received,
++            error_code=error_code,
++            error=str(exc),
++        )
+         raise
+-    return _model_path_for_config(target_path)
+
+
+ def _serve_yolo_model_config(handler: BaseHTTPRequestHandler, config: ServerConfig) -> None:
+@@ -1167,8 +1503,36 @@ def _serve_yolo_model_config(handler: BaseHTTPRequestHandler, config: ServerConf
+         return
+
+     content_type = handler.headers.get("Content-Type", "")
++    upload_job = None
+     if content_type.lower().startswith("multipart/form-data"):
+-        model_path = _uploaded_yolo_model_path(handler)
++        try:
++            model_path, upload_job = _uploaded_yolo_model_path(handler)
++        except ModelUploadConflictError as exc:
++            _json_response(
++                handler,
++                409,
++                {
++                    "ok": False,
++                    "error_code": "MODEL_NAME_CONFLICT",
++                    "error": str(exc),
++                    "filename": exc.filename,
++                    "existing_model_id": exc.existing_model_id,
++                    "uploaded_model_id": exc.uploaded_model_id,
++                },
++            )
++            return
++        except ValueError as exc:
++            _json_response(
++                handler,
++                400,
++                {
++                    "ok": False,
++                    "error_code": "BAD_REQUEST",
++                    "error": str(exc),
++                    "error_contract": _error_contract("BAD_REQUEST", exc),
++                },
++            )
++            return
+     else:
+         length = int(handler.headers.get("Content-Length") or 0)
+         if length <= 0:
+@@ -1180,7 +1544,114 @@ def _serve_yolo_model_config(handler: BaseHTTPRequestHandler, config: ServerConf
+         model_path = data.get("yolo_model") or data.get("model") or data.get("model_path")
+
+     _save_runtime_yolo_model(config, str(model_path))
+-    _json_response(handler, 200, _yolo_model_config_payload(config))
++    payload = _yolo_model_config_payload(config)
++    if upload_job is not None:
++        payload["upload"] = upload_job
++    _json_response(handler, 200, payload)
++
++
++def _serve_yolo_model_upload_status(handler: BaseHTTPRequestHandler) -> None:
++    query = parse_qs(urlparse(handler.path).query)
++    upload_id = str((query.get("upload_id") or [""])[0]).strip()
++    if not upload_id:
++        _json_response(handler, 400, {"ok": False, "error_code": "BAD_REQUEST", "error": "upload_id is required"})
++        return
++    job = _model_upload_status(upload_id)
++    if job is None:
++        _json_response(handler, 404, {"ok": False, "error_code": "UPLOAD_NOT_FOUND", "upload_id": upload_id})
++        return
++    _json_response(handler, 200, {"ok": True, "upload": job})
++
++
++def _validated_label_routes(raw_routes: Any) -> dict[str, str]:
++    if not isinstance(raw_routes, dict):
++        raise ValueError("label routes must be a JSON object mapping label to model")
++    label_routes: dict[str, str] = {}
++    for raw_label, raw_model in raw_routes.items():
++        label = str(raw_label or "").strip()
++        model_value = raw_model.get("default_model") if isinstance(raw_model, dict) else raw_model
++        if not label:
++            raise ValueError("model route label must not be empty")
++        if not model_value:
++            raise ValueError(f"model route for {label} must not be empty")
++        label_routes[label] = _validate_yolo_model_path(model_value)
++    return label_routes
++
++
++def _save_runtime_model_router(config: ServerConfig, data: dict[str, Any], *, patch: bool = False) -> None:
++    with RUNTIME_CONFIG_LOCK:
++        current = _model_router_runtime_config(config)
++        current_revision = _model_router_revision(current)
++        requested_revision = str(data.get("base_revision") or data.get("revision") or "").strip()
++        if patch and not requested_revision:
++            raise ValueError("base_revision is required for PATCH")
++        if requested_revision and requested_revision != current_revision:
++            raise ModelRouterConflictError(requested_revision, current_revision)
++
++        default_model = _validate_yolo_model_path(data.get("default_model", current["default_model"]))
++        if patch:
++            label_routes = dict(current["label_routes"])
++            raw_set_routes = data.get("set_label_routes", {})
++            label_routes.update(_validated_label_routes(raw_set_routes))
++            raw_delete_routes = data.get("delete_label_routes", [])
++            if not isinstance(raw_delete_routes, list):
++                raise ValueError("delete_label_routes must be a JSON array")
++            for raw_label in raw_delete_routes:
++                label = str(raw_label or "").strip()
++                if not label:
++                    raise ValueError("delete_label_routes must not contain empty labels")
++                label_routes.pop(label, None)
++        else:
++            label_routes = _validated_label_routes(data.get("label_routes", current["label_routes"]))
++
++        payload = _read_runtime_config_data(config)
++        payload["model_router"] = {
++            "default_model": default_model,
++            "label_routes": label_routes,
++        }
++        _write_runtime_config_data(config, payload)
++
++
++def _serve_model_router_config(handler: BaseHTTPRequestHandler, config: ServerConfig) -> None:
++    if handler.command == "GET":
++        _json_response(handler, 200, _model_router_config_payload(config))
++        return
++    length = int(handler.headers.get("Content-Length") or 0)
++    if length <= 0:
++        _json_response(handler, 400, {"ok": False, "error": "request JSON body is required"})
++        return
++    try:
++        data = json.loads(handler.rfile.read(length).decode("utf-8"))
++        if not isinstance(data, dict):
++            raise ValueError("request JSON body must be an object")
++        _save_runtime_model_router(config, data, patch=handler.command == "PATCH")
++    except ModelRouterConflictError as exc:
++        payload = _model_router_config_payload(config)
++        payload.update(
++            {
++                "ok": False,
++                "error_code": "MODEL_ROUTER_CONFLICT",
++                "error": str(exc),
++                "error_contract": _error_contract("MODEL_ROUTER_CONFLICT", exc),
++                "expected_revision": exc.expected_revision,
++                "current_revision": exc.current_revision,
++            }
++        )
++        _json_response(handler, 409, payload)
++        return
++    except (json.JSONDecodeError, ValueError) as exc:
++        _json_response(
++            handler,
++            400,
++            {
++                "ok": False,
++                "error_code": "BAD_REQUEST",
++                "error": str(exc),
++                "error_contract": _error_contract("BAD_REQUEST", exc),
++            },
++        )
++        return
++    _json_response(handler, 200, _model_router_config_payload(config))
+
+
+ def _serve_object_sizes_config(handler: BaseHTTPRequestHandler, config: ServerConfig) -> None:
+@@ -1510,6 +1981,7 @@ def _build_pose_args(
+     left_image: Path,
+     right_image: Path,
+     overrides: dict[str, Any],
++    yolo_model: str | None = None,
+ ) -> argparse.Namespace:
+     intrinsics = _request_intrinsics(config, overrides)
+     intrinsics_right = _request_intrinsics_right(config, overrides)
+@@ -1521,7 +1993,7 @@ def _build_pose_args(
+         "--right-image",
+         str(right_image),
+         "--yolo-model",
+-        _effective_yolo_model(config),
++        str(yolo_model or _effective_yolo_model(config)),
+         "--yolo-device",
+         config.yolo_device,
+         "--yolo-conf",
+@@ -1561,7 +2033,7 @@ def _build_pose_args(
+     skip = {
+         "focal_px", "fx", "fy", "cx", "cy", "dist_coeffs",
+         "fx_right", "fy_right", "cx_right", "cy_right", "dist_coeffs_right",
+-        "yolo_model", "model", "model_path",
++        "yolo_model", "model", "model_path", "model_mode",
+     }
+     for name, value in overrides.items():
+         if name in skip:
+@@ -1610,6 +2082,96 @@ def _selected_yolo_candidate(result: dict[str, Any]) -> dict[str, Any]:
+     return left_yolo if isinstance(left_yolo, dict) else {}
+
+
++def _detection_contract(result: dict[str, Any]) -> dict[str, Any]:
++    selected = _selected_yolo_candidate(result)
++    label = result.get("selected_yolo_label") or selected.get("class_name")
++    class_id = result.get("selected_yolo_class_id")
++    if class_id is None:
++        class_id = selected.get("class_id")
++    confidence = result.get("selected_yolo_confidence")
++    if confidence is None:
++        confidence = selected.get("confidence")
++    return {
++        "schema_version": 1,
++        "model_class_id": class_id,
++        "label": label,
++        "display_name": _label_display_name(label) if label is not None else None,
++        "confidence": confidence,
++        "raw_detection_index": selected.get("raw_yolo_index"),
++        "selected_candidate_index": selected.get("selected_candidate_index"),
++    }
++
++
++def _coordinate_contract(config: ServerConfig, result: dict[str, Any]) -> dict[str, Any]:
++    frame_id = str(result.get("frame") or COORDINATE_FRAME_ID)
++    calibration = {
++        "intrinsics_left": result.get("intrinsics_assumption") or _effective_intrinsics(config),
++        "intrinsics_right": result.get("intrinsics_assumption_right") or _effective_intrinsics_right(config),
++        "stereo": result.get("stereo") or _effective_stereo(config),
++    }
++    return {
++        "schema_version": 1,
++        "frame_id": frame_id,
++        "unit": COORDINATE_UNIT,
++        "axis_convention": COORDINATE_AXIS_CONVENTION if frame_id == COORDINATE_FRAME_ID else None,
++        "calibration_id": f"sha256:{_canonical_json_sha256(calibration)}",
++    }
++
++
++def _image_artifacts_contract(result: dict[str, Any], request_id: str | None) -> dict[str, Any]:
++    debug_images = result.get("debug_images")
++    available = debug_images if isinstance(debug_images, dict) else {}
++    endpoint_by_key = {
++        "left_input": "/latest/left_input.jpg",
++        "right_input": "/latest/right_input.jpg",
++        "left_points": "/latest/left_points.jpg",
++        "right_points": "/latest/right_points.jpg",
++        "left_candidates": "/latest/left_candidates.jpg",
++        "right_candidates": "/latest/right_candidates.jpg",
++        "left_projected": "/latest/left_projected.jpg",
++        "left_projected_zoom": "/latest/left_projected_zoom.jpg",
++    }
++    items: dict[str, Any] = {}
++    if request_id:
++        for key, endpoint in endpoint_by_key.items():
++            source_key = key
++            if key in {"left_candidates", "left_projected", "left_projected_zoom"}:
++                source_key = "left_input" if key == "left_candidates" else "left_points"
++            elif key == "right_candidates":
++                source_key = "right_input"
++            if source_key in available:
++                items[key] = {"url": f"{endpoint}?request_id={quote(request_id)}", "content_type": "image/jpeg"}
++    return {
++        "schema_version": 1,
++        "request_id": request_id,
++        "retention_policy": "best_effort_last_requests",
++        "retained_request_count": MAX_CACHED_RESULTS,
++        "items": items,
++    }
++
++
++def _attach_result_contracts(
++    config: ServerConfig,
++    result: dict[str, Any],
++    server_info: dict[str, Any],
++    routing: dict[str, Any],
++) -> None:
++    model_path = str(routing.get("selected_model") or server_info.get("yolo_model") or _effective_yolo_model(config))
++    provenance = server_info.get("model_provenance")
++    if not isinstance(provenance, dict) or provenance.get("path") is None:
++        provenance = _model_provenance(model_path)
++        server_info["model_provenance"] = provenance
++    routing["selected_model_id"] = provenance.get("model_id")
++    result["schema_version"] = VISION_RESULT_SCHEMA_VERSION
++    result["model_routing"] = routing
++    result["model_provenance"] = provenance
++    result["detection"] = _detection_contract(result)
++    result["coordinate_contract"] = _coordinate_contract(config, result)
++    request_id = str(server_info.get("request_id") or "") or None
++    result["image_artifacts"] = _image_artifacts_contract(result, request_id)
++    result["error_contract"] = _error_contract(result.get("error_code"), result.get("error"))
++
++
+ def _object_box_size_for_result(config: ServerConfig, result: dict[str, Any]) -> dict[str, Any]:
+     label = _normalize_size_label(result.get("selected_yolo_label"))
+     top_source = result.get("object_top_size_source")
+@@ -1791,8 +2353,14 @@ def _compact_pose(result: dict[str, Any], exit_code: int) -> dict[str, Any]:
+         "g1d_visualization": result.get("g1d_visualization") or _g1d_visualization_data(result),
+         "device": _device_from_result(result),
+         "debug_images": result.get("debug_images"),
++        "model_routing": result.get("model_routing"),
++        "model_provenance": result.get("model_provenance"),
++        "detection": result.get("detection"),
++        "coordinate_contract": result.get("coordinate_contract"),
++        "image_artifacts": result.get("image_artifacts"),
+         "error_code": result.get("error_code"),
+         "error": result.get("error"),
++        "error_contract": result.get("error_contract"),
+         "diagnostics": result.get("diagnostics"),
+     }
+     compact.update(_left_yolo_selection_summary(result))
+@@ -1880,7 +2448,11 @@ def _build_request_diagnostics(
+         },
+         "camera": camera,
+         "model": {
+-            **_model_file_info(server_info.get("yolo_model") or _effective_yolo_model(config)),
++            **(
++                server_info.get("model_provenance")
++                if isinstance(server_info.get("model_provenance"), dict)
++                else _model_provenance(server_info.get("yolo_model") or _effective_yolo_model(config))
++            ),
+             "requested_device": config.yolo_device,
+             "resolved_device": _device_from_result(result) or resolve_yolo_device(config.yolo_device),
+             "class_count": len(server_info.get("yolo_class_names") or []),
+@@ -1907,7 +2479,10 @@ def _build_request_diagnostics(
+             "object_box_size_mm": result.get("object_box_size_mm"),
+             "stereo_available": result.get("stereo") is not None,
+             "stereo_plane_available": result.get("stereo_plane") is not None,
++            "contract": result.get("coordinate_contract") or _coordinate_contract(config, result),
+         },
++        "error_contract": result.get("error_contract"),
++        "image_artifacts": result.get("image_artifacts"),
+         "timings_ms": stage_timings_ms,
+     }
+
+@@ -1918,6 +2493,14 @@ def _run_pose_request(config: ServerConfig, compact: bool, overrides: dict[str,
+     started = time.perf_counter()
+     host = str(overrides.get("host", "127.0.0.1"))
+     effective_model = _effective_yolo_model(config)
++    routing: dict[str, Any] = {
++        "mode": "auto",
++        "requested_label": overrides.get("label") or overrides.get("yolo_label") or overrides.get("yolo_class_name"),
++        "requested_model": overrides.get("yolo_model") or overrides.get("model") or overrides.get("model_path"),
++        "selected_model": effective_model,
++        "reason": "not_resolved",
++        "supported_models": [],
++    }
+     stage_timings_ms: dict[str, float] = {}
+     camera_diagnostics: dict[str, Any] = _camera_status(host)
+     server_info = {
+@@ -1928,8 +2511,19 @@ def _run_pose_request(config: ServerConfig, compact: bool, overrides: dict[str,
+         "model_cache_size": len(YOLO_MODEL_CACHE),
+         "yolo_model": effective_model,
+         "yolo_class_names": _yolo_class_names(effective_model),
++        "model_routing": routing,
+     }
+     try:
++        route_started = time.perf_counter()
++        routing = _select_request_yolo_model(config, overrides)
++        effective_model = str(routing["selected_model"])
++        model_provenance = _model_provenance(effective_model)
++        routing["selected_model_id"] = model_provenance.get("model_id")
++        server_info["yolo_model"] = effective_model
++        server_info["yolo_class_names"] = _yolo_class_names(effective_model)
++        server_info["model_routing"] = routing
++        server_info["model_provenance"] = model_provenance
++        stage_timings_ms["model_routing"] = round((time.perf_counter() - route_started) * 1000.0, 1)
+         lock_started = time.perf_counter()
+         with POSE_LOCK:
+             stage_timings_ms["pose_lock_wait"] = round((time.perf_counter() - lock_started) * 1000.0, 1)
+@@ -1952,7 +2546,7 @@ def _run_pose_request(config: ServerConfig, compact: bool, overrides: dict[str,
+             )
+             prepare_started = time.perf_counter()
+             _apply_object_sizes_to_pnp(config)
+-            args = _build_pose_args(config, out_dir, left_path, right_path, overrides)
++            args = _build_pose_args(config, out_dir, left_path, right_path, overrides, yolo_model=effective_model)
+             stage_timings_ms["prepare_pose"] = round((time.perf_counter() - prepare_started) * 1000.0, 1)
+             pose_started = time.perf_counter()
+             result, exit_code = run_pose(args)
+@@ -1979,8 +2573,14 @@ def _run_pose_request(config: ServerConfig, compact: bool, overrides: dict[str,
+                 "debug_images": {},
+                 "camera": camera_diagnostics,
+                 "server": server_info,
++                "model_routing": routing,
+             }
+         )
++        _attach_result_contracts(config, response, server_info, routing)
++        try:
++            response["model_router_config"] = _model_router_config_payload(config)
++        except Exception:
++            response["model_router_config"] = None
+         response["diagnostics"] = _build_request_diagnostics(
+             config,
+             response,
+@@ -2007,9 +2607,11 @@ def _run_pose_request(config: ServerConfig, compact: bool, overrides: dict[str,
+     server_info["stage_timings_ms"] = dict(stage_timings_ms)
+     result["server"] = server_info
+     result["camera"] = camera_diagnostics
++    _attach_result_contracts(config, result, server_info, routing)
+     _enrich_result_object_size(config, result)
+     result["object_size_config"] = _object_size_config_payload(config)
+     result["yolo_model_config"] = _yolo_model_config_payload(config)
++    result["model_router_config"] = _model_router_config_payload(config)
+     result["g1d_visualization"] = _g1d_visualization_data(result)
+     result["diagnostics"] = _build_request_diagnostics(
+         config,
+@@ -2653,7 +3255,12 @@ def _debug_yolo_model_controls_html(payload: dict[str, Any]) -> str:
+     server = payload.get("server")
+     if not isinstance(server, dict):
+         server = {}
++    routing = payload.get("model_routing")
++    if not isinstance(routing, dict):
++        routing = server.get("model_routing") if isinstance(server.get("model_routing"), dict) else {}
+     effective_model = str(config_data.get("effective_model") or server.get("yolo_model") or "")
++    selected_model = str(routing.get("selected_model") or server.get("yolo_model") or effective_model)
++    model_mode = str(routing.get("mode") or "auto")
+     available = config_data.get("available_models")
+     if not isinstance(available, list):
+         available = [effective_model] if effective_model else []
+@@ -2667,7 +3274,7 @@ def _debug_yolo_model_controls_html(payload: dict[str, Any]) -> str:
+         if not value or value in seen:
+             continue
+         seen.add(value)
+-        selected = " selected" if value == effective_model else ""
++        selected = " selected" if value == selected_model else ""
+         options.append(
+             f'<option value="{html_lib.escape(value, quote=True)}"{selected}>{html_lib.escape(Path(value).name)}</option>'
+         )
+@@ -2675,21 +3282,88 @@ def _debug_yolo_model_controls_html(payload: dict[str, Any]) -> str:
+     return f"""
+   <section class="debug-yolo-model-panel">
+     <div class="debug-yolo-model-main">
+-      <strong>YOLO 模型</strong>
+-      <span>当前：{html_lib.escape(effective_model or "-")}，类别 {class_count} 个</span>
++      <strong>YOLO 模型路由</strong>
++      <span>本次：{html_lib.escape(selected_model or "-")}；{html_lib.escape(str(routing.get("reason") or "global default"))}；当前默认模型类别 {class_count} 个</span>
+     </div>
+     <div class="debug-yolo-model-controls">
++      <label>识别模式
++        <select id="debugModelModeSelect">
++          <option value="auto"{" selected" if model_mode != "manual" else ""}>自动路由</option>
++          <option value="manual"{" selected" if model_mode == "manual" else ""}>手动指定</option>
++        </select>
++      </label>
+       <select id="debugYoloModelSelect">{''.join(options)}</select>
+-      <input id="debugYoloModelPath" type="text" value="{html_lib.escape(effective_model, quote=True)}" placeholder="models/xxx.pt">
+-      <button id="debugSaveYoloModel" class="button primary-alt-button" type="button">切换模型</button>
++      <input id="debugYoloModelPath" type="text" value="{html_lib.escape(selected_model, quote=True)}" placeholder="models/xxx.pt">
++      <button id="debugSaveYoloModel" class="button primary-alt-button" type="button">设为全局默认</button>
+       <input id="debugYoloModelFile" type="file" accept=".pt">
+-      <button id="debugUploadYoloModel" class="button primary-button" type="button">上传并切换</button>
++      <button id="debugUploadYoloModel" class="button primary-button" type="button">上传并设为默认</button>
+       <span id="debugYoloModelStatus"></span>
+     </div>
+   </section>
+ """
+
+
++def _debug_model_label_catalog_html(payload: dict[str, Any]) -> str:
++    router = payload.get("model_router_config")
++    if not isinstance(router, dict):
++        return '<details class="debug-model-labels-panel"><summary><strong>模型标签目录</strong><span>暂不可用</span></summary></details>'
++    models = router.get("models") if isinstance(router.get("models"), list) else []
++    labels = router.get("labels") if isinstance(router.get("labels"), list) else []
++    all_models = [str(item.get("path")) for item in models if isinstance(item, dict) and item.get("path")]
++    default_model = str(router.get("default_model") or "")
++    revision = str(router.get("revision") or "")
++    default_options = []
++    for model_path in all_models:
++        selected = " selected" if model_path == default_model else ""
++        default_options.append(
++            f'<option value="{html_lib.escape(model_path, quote=True)}"{selected}>{html_lib.escape(Path(model_path).name)}</option>'
++        )
++    rows: list[str] = []
++    for item in labels:
++        if not isinstance(item, dict):
++            continue
++        label = str(item.get("label") or "")
++        selected_model = str(item.get("default_model") or default_model)
++        supported = [str(value) for value in item.get("supported_models") or []]
++        choices = list(supported)
++        if selected_model and selected_model not in choices:
++            choices.append(selected_model)
++        options = []
++        for model_path in choices:
++            selected = " selected" if model_path == selected_model else ""
++            options.append(
++                f'<option value="{html_lib.escape(model_path, quote=True)}"{selected}>{html_lib.escape(Path(model_path).name)}</option>'
++            )
++        rows.append(
++            '<tr data-model-route-row '
++            f'data-label="{html_lib.escape(label, quote=True)}">'
++            f'<td><strong>{html_lib.escape(label)}</strong></td>'
++            f'<td>{html_lib.escape(str(item.get("display_name") or label))}</td>'
++            f'<td><select data-route-model>{"".join(options)}</select></td>'
++            f'<td>{html_lib.escape(", ".join(Path(value).name for value in supported) or "-")}</td>'
++            '</tr>'
++        )
++    return f"""
++  <details class="debug-model-labels-panel" data-model-router-revision="{html_lib.escape(revision, quote=True)}">
++    <summary><strong>模型标签目录</strong><span>{len(labels)} 个标签，独立于烟盒信息配置</span></summary>
++    <div class="debug-model-labels-note">这里展示所有模型可以识别的标签。标签可以是烟盒，也可以是其他物体；同名标签只显示一次。</div>
++    <div class="debug-model-labels-default">
++      <label>无目标标签时的默认模型 <select id="debugRouterDefaultModel">{''.join(default_options)}</select></label>
++    </div>
++    <div class="debug-model-labels-table-wrap">
++      <table class="debug-model-labels-table">
++        <thead><tr><th>标签</th><th>显示名称</th><th>自动路由默认模型</th><th>支持该标签的模型</th></tr></thead>
++        <tbody>{''.join(rows)}</tbody>
++      </table>
++    </div>
++    <div class="debug-model-labels-actions">
++      <button id="debugSaveModelRoutes" class="button primary-alt-button" type="button">保存模型路由</button>
++      <span id="debugModelRoutesStatus"></span>
++    </div>
++  </details>
++"""
++
++
+ def _debug_object_size_controls_html(payload: dict[str, Any]) -> str:
+     config_data = payload.get("object_size_config")
+     if not isinstance(config_data, dict):
+@@ -2962,10 +3636,15 @@ def _embedded_g1d_visualizer_html(payload: dict[str, Any]) -> str:
+
+ def _debug_label_select_html(payload: dict[str, Any]) -> str:
+     requested_label = str(payload.get("requested_yolo_label") or "")
+-    model_class_names = _nested(payload, "server", "yolo_class_names")
+-    if not isinstance(model_class_names, list):
+-        model_class_names = []
+-    labels = [str(item) for item in model_class_names if str(item)]
++    router_labels = _nested(payload, "model_router_config", "labels")
++    labels = []
++    if isinstance(router_labels, list):
++        labels = [str(item.get("label")) for item in router_labels if isinstance(item, dict) and item.get("label")]
++    if not labels:
++        model_class_names = _nested(payload, "server", "yolo_class_names")
++        if not isinstance(model_class_names, list):
++            model_class_names = []
++        labels = [str(item) for item in model_class_names if str(item)]
+     if requested_label and requested_label not in labels:
+         labels.append(requested_label)
+     label_choices = [("", "自动"), *[(label, _payload_label_display_name(payload, label) or label) for label in labels]]
+@@ -2978,7 +3657,7 @@ def _debug_label_select_html(payload: dict[str, Any]) -> str:
+         )
+     return f"""
+     <label class="debug-label-control" for="debugLabelSelect">
+-      <span>烟盒类别</span>
++      <span>目标标签</span>
+       <select id="debugLabelSelect" name="label">
+         {''.join(options)}
+       </select>
+@@ -3091,7 +3770,7 @@ def _g1d_adjust_controls_html(payload: dict[str, Any]) -> str:
+   <section class="g1d-adjust-panel">
+     <div class="g1d-adjust-title">
+       <h2>G1-D 位置微调</h2>
+-      <span>当前烟盒类别：<span id="g1dAdjustCurrentLabel">{selected_label_text}</span></span>
++      <span>当前目标标签：<span id="g1dAdjustCurrentLabel">{selected_label_text}</span></span>
+     </div>
+     <div class="g1d-adjust-actions">
+       <button id="g1dAdjustBtn" class="button primary-button" type="button">执行位置微调</button>
+@@ -3171,8 +3850,11 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+     cache_token = quote(f"{request_id_raw}_{time.time_ns()}")
+     requested_label_raw = str(payload.get("requested_yolo_label") or "")
+     label_query = f"label={quote(requested_label_raw)}&" if requested_label_raw else ""
++    model_routing = payload.get("model_routing") if isinstance(payload.get("model_routing"), dict) else {}
++    manual_model = str(model_routing.get("selected_model") or "") if model_routing.get("mode") == "manual" else ""
++    model_query = f"model_mode=manual&yolo_model={quote(manual_model)}&" if manual_model else ""
+     intrinsics_query = _debug_intrinsics_query(payload)
+-    rerun_query = f"{label_query}{intrinsics_query}"
++    rerun_query = f"{label_query}{model_query}{intrinsics_query}"
+     if request_id_raw:
+         image_query = f"?request_id={quote(request_id_raw)}&t={cache_token}"
+     else:
+@@ -3203,7 +3885,7 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+ <html>
+ <head>
+   <meta charset="utf-8">
+-  <title>烟盒 YOLO 调试</title>
++  <title>YOLO 调试与模型路由</title>
+   <style>
+     body {{ font-family: Arial, sans-serif; margin: 18px; color: #1f2933; }}
+     header {{ display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; }}
+@@ -3258,6 +3940,16 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+     .debug-yolo-model-controls {{ display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }}
+     .debug-yolo-model-controls select, .debug-yolo-model-controls input[type="text"] {{ min-width: 220px; padding: 7px 9px; border: 1px solid #8795a1; font: inherit; background: #fff; color: #102a43; }}
+     .debug-yolo-model-controls input[type="file"] {{ max-width: 260px; }}
++    .debug-yolo-model-controls label {{ display: inline-flex; align-items: center; gap: 6px; color: #52606d; font-weight: 700; }}
++    .debug-model-labels-panel {{ margin: 10px 0 16px; padding: 10px; border: 1px solid #d9e2ec; border-radius: 6px; background: #f7fbf8; }}
++    .debug-model-labels-panel > summary {{ display: flex; align-items: baseline; gap: 10px; cursor: pointer; }}
++    .debug-model-labels-panel > summary span, .debug-model-labels-note, .debug-model-labels-actions span {{ color: #627d98; font-size: 12px; }}
++    .debug-model-labels-note {{ margin: 8px 0; }}
++    .debug-model-labels-default {{ margin: 8px 0; }}
++    .debug-model-labels-default label {{ display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: #334e68; }}
++    .debug-model-labels-panel select {{ min-width: 210px; padding: 6px 8px; border: 1px solid #8795a1; background: #fff; color: #102a43; }}
++    .debug-model-labels-table-wrap {{ overflow-x: auto; max-height: 440px; overflow-y: auto; }}
++    .debug-model-labels-actions {{ display: flex; align-items: center; gap: 10px; margin-top: 8px; }}
+     .debug-object-sizes-panel {{ margin: 10px 0 16px; padding: 10px; border: 1px solid #d9e2ec; border-radius: 6px; background: #fffdf7; }}
+     .debug-object-sizes-title {{ display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; cursor: pointer; }}
+     .debug-object-sizes-title strong {{ color: #102a43; }}
+@@ -3300,13 +3992,14 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+ </head>
+ <body>
+   <header>
+-    <h1>烟盒 YOLO 调试</h1>
++    <h1>YOLO 调试</h1>
+     {_debug_label_select_html(payload)}
+     <a id="debugRunAgainLink" class="button" href="{run_again_href}">重新拍照</a>
+     <a id="debugPoseLink" class="button" href="{pose_href}">完整 JSON</a>
+     <a id="debugXyzLink" class="button" href="{xyz_href}">坐标 JSON</a>
+   </header>
+   {_debug_yolo_model_controls_html(payload)}
++  {_debug_model_label_catalog_html(payload)}
+   {_debug_camera_resolution_controls_html(payload)}
+   {_debug_intrinsics_controls_html(payload)}
+   {_debug_object_size_controls_html(payload)}
+@@ -3326,12 +4019,18 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+       const saveDefaultButton = document.getElementById("debugSaveDefaultIntrinsics");
+       const saveStatus = document.getElementById("debugIntrinsicsSaveStatus");
+       const currentIntrinsics = document.getElementById("debugIntrinsicsCurrent");
++      const modelModeSelect = document.getElementById("debugModelModeSelect");
+       const yoloModelSelect = document.getElementById("debugYoloModelSelect");
+       const yoloModelPath = document.getElementById("debugYoloModelPath");
+       const saveYoloModelButton = document.getElementById("debugSaveYoloModel");
+       const uploadYoloModelButton = document.getElementById("debugUploadYoloModel");
+       const yoloModelFile = document.getElementById("debugYoloModelFile");
+       const yoloModelStatus = document.getElementById("debugYoloModelStatus");
++      const routerDefaultModel = document.getElementById("debugRouterDefaultModel");
++      const modelRouterPanel = document.querySelector("[data-model-router-revision]");
++      const modelRouteRows = Array.from(document.querySelectorAll("[data-model-route-row]"));
++      const saveModelRoutesButton = document.getElementById("debugSaveModelRoutes");
++      const modelRoutesStatus = document.getElementById("debugModelRoutesStatus");
+       const objectSizeRows = Array.from(document.querySelectorAll("[data-object-size-row]"));
+       const saveObjectSizesButton = document.getElementById("debugSaveObjectSizes");
+       const objectSizesStatus = document.getElementById("debugObjectSizesStatus");
+@@ -3389,15 +4088,19 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+       }};
+       const updateLinks = () => {{
+         const label = select && select.value ? `label=${{encodeURIComponent(select.value)}}&` : "";
++        const modelMode = modelModeSelect ? modelModeSelect.value : "auto";
++        const manualModel = modelMode === "manual" && yoloModelPath && yoloModelPath.value.trim()
++          ? `model_mode=manual&yolo_model=${{encodeURIComponent(yoloModelPath.value.trim())}}&`
++          : "";
+         const intrinsics = readIntrinsicsQuery();
+         const adjustLabel = document.getElementById("g1dAdjustCurrentLabel");
+         if (adjustLabel) adjustLabel.textContent = select && select.value
+           ? (select.options[select.selectedIndex]?.textContent || select.value)
+           : "自动";
+         const t = Date.now();
+-        if (runAgain) runAgain.href = `/debug?${{label}}${{intrinsics}}t=${{t}}`;
+-        if (pose) pose.href = `/pose?${{label}}${{intrinsics}}t=${{t}}`;
+-        if (xyz) xyz.href = `/xyz?${{label}}${{intrinsics}}t=${{t}}`;
++        if (runAgain) runAgain.href = `/debug?${{label}}${{manualModel}}${{intrinsics}}t=${{t}}`;
++        if (pose) pose.href = `/pose?${{label}}${{manualModel}}${{intrinsics}}t=${{t}}`;
++        if (xyz) xyz.href = `/xyz?${{label}}${{manualModel}}${{intrinsics}}t=${{t}}`;
+       }};
+       const copyHtml = (doc, id) => {{
+         const current = document.getElementById(id);
+@@ -3553,6 +4256,10 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+         }}
+         const form = new FormData();
+         form.append("model_file", file);
++        const uploadId = (globalThis.crypto && crypto.randomUUID)
++          ? crypto.randomUUID()
++          : `web-${{Date.now()}}-${{Math.random().toString(16).slice(2)}}`;
++        form.append("upload_id", uploadId);
+         uploadYoloModelButton.disabled = true;
+         if (yoloModelStatus) yoloModelStatus.textContent = "上传并加载中...";
+         try {{
+@@ -3566,11 +4273,48 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+           if (yoloModelStatus) yoloModelStatus.textContent = "已上传并切换，正在刷新类别";
+           reloadDebugPage();
+         }} catch (err) {{
+-          if (yoloModelStatus) yoloModelStatus.textContent = `上传失败: ${{err}}`;
++          if (yoloModelStatus) {{
++            yoloModelStatus.textContent = `上传失败或超时: ${{err}}；可查询 upload_id=${{uploadId}}`;
++          }}
+         }} finally {{
+           uploadYoloModelButton.disabled = false;
+         }}
+       }};
++      const saveModelRoutes = async () => {{
++        if (!saveModelRoutesButton) return;
++        const label_routes = {{}};
++        for (const row of modelRouteRows) {{
++          const label = row.dataset.label || "";
++          const routeSelect = row.querySelector("[data-route-model]");
++          if (label && routeSelect && routeSelect.value) label_routes[label] = routeSelect.value;
++        }}
++        const body = {{
++          base_revision: modelRouterPanel?.dataset.modelRouterRevision || "",
++          set_label_routes: label_routes,
++        }};
++        if (routerDefaultModel && routerDefaultModel.value) body.default_model = routerDefaultModel.value;
++        saveModelRoutesButton.disabled = true;
++        if (modelRoutesStatus) modelRoutesStatus.textContent = "保存中...";
++        try {{
++          const res = await fetch("/config/model_router", {{
++            method: "PATCH",
++            headers: {{ "Content-Type": "application/json" }},
++            body: JSON.stringify(body),
++            cache: "no-store",
++          }});
++          const response = await res.json();
++          if (!res.ok || !response.ok) {{
++            if (res.status === 409) throw new Error("配置已被其他客户端修改，请刷新页面后重试");
++            throw new Error(response.error || `HTTP ${{res.status}}`);
++          }}
++          if (modelRoutesStatus) modelRoutesStatus.textContent = "模型路由已保存";
++          reloadDebugPage();
++        }} catch (err) {{
++          if (modelRoutesStatus) modelRoutesStatus.textContent = `保存失败: ${{err}}`;
++        }} finally {{
++          saveModelRoutesButton.disabled = false;
++        }}
++      }};
+       const readObjectSizesObject = () => {{
+         const object_sizes = {{}};
+         for (const row of objectSizeRows) {{
+@@ -3640,15 +4384,19 @@ def _debug_dashboard_html(payload: dict[str, Any]) -> str:
+         }}
+       }};
+       if (select) select.addEventListener("change", updateLinks);
++      if (modelModeSelect) modelModeSelect.addEventListener("change", updateLinks);
+       if (yoloModelSelect && yoloModelPath) {{
+         yoloModelSelect.addEventListener("change", () => {{
+           yoloModelPath.value = yoloModelSelect.value || "";
++          updateLinks();
+         }});
+       }}
++      if (yoloModelPath) yoloModelPath.addEventListener("input", updateLinks);
+       for (const input of intrinsicInputs) input.addEventListener("input", updateLinks);
+       for (const input of distInputs) input.addEventListener("input", updateLinks);
+       if (saveYoloModelButton) saveYoloModelButton.addEventListener("click", saveYoloModel);
+       if (uploadYoloModelButton) uploadYoloModelButton.addEventListener("click", uploadYoloModel);
++      if (saveModelRoutesButton) saveModelRoutesButton.addEventListener("click", saveModelRoutes);
+       if (saveObjectSizesButton) saveObjectSizesButton.addEventListener("click", saveObjectSizes);
+       if (saveCalibratedButton) saveCalibratedButton.addEventListener("click", async () => {{
+         setIntrinsics(calibratedIntrinsics);
+@@ -3779,6 +4527,8 @@ def _health_payload(config: ServerConfig) -> dict[str, Any]:
+             "/config/stereo",
+             "/config/camera_resolution",
+             "/config/yolo_model",
++            "/config/yolo_model/upload_status",
++            "/config/model_router",
+             "/config/object_sizes",
+             "/pose",
+             "/xyz",
+@@ -3884,6 +4634,9 @@ def make_handler(config: ServerConfig) -> type[BaseHTTPRequestHandler]:
+         def do_POST(self) -> None:
+             self._handle()
+
++        def do_PATCH(self) -> None:
++            self._handle()
++
+         def _handle(self) -> None:
+             from vision_capture_timing import clock_envelope
+
+@@ -3897,6 +4650,7 @@ def make_handler(config: ServerConfig) -> type[BaseHTTPRequestHandler]:
+                     "/pose",
+                     "/api/diagnostics",
+                     "/api/diagnostics/latest-request",
++                    "/config/yolo_model/upload_status",
+                 }
+                 if config.read_only and (self.command != "GET" or path not in read_only_paths):
+                     _json_response(self, 403, {"ok": False, "error": "read_only_test_service"})
+@@ -3928,6 +4682,12 @@ def make_handler(config: ServerConfig) -> type[BaseHTTPRequestHandler]:
+                 if path == "/config/yolo_model":
+                     _serve_yolo_model_config(self, config)
+                     return
++                if path == "/config/yolo_model/upload_status" and self.command == "GET":
++                    _serve_yolo_model_upload_status(self)
++                    return
++                if path == "/config/model_router":
++                    _serve_model_router_config(self, config)
++                    return
+                 if path == "/config/object_sizes":
+                     _serve_object_sizes_config(self, config)
+                     return
+diff --git a/scripts/g1d_pose_adjust_service.py b/scripts/g1d_pose_adjust_service.py
+index bed07dc..1fa96f1 100644
+--- a/scripts/g1d_pose_adjust_service.py
++++ b/scripts/g1d_pose_adjust_service.py
+@@ -226,21 +226,43 @@ def _url_with_pose_overrides(base_url: str, values: dict[str, Any]) -> str:
+
+
+ def _fetch_pose(config: AdjustConfig, values: dict[str, Any]) -> dict[str, Any]:
++    """Fetch a fresh pose, tolerating short-lived class flicker for a locked label.
++
++    The model can occasionally assign a different cigarette class to the same
++    stationary box for one frame.  Keep the requested label strict, but sample
++    a few fresh frames before declaring that it disappeared.
++    """
+     url = _url_with_pose_overrides(config.yolo_xyz_url, values)
+-    try:
+-        with urllib.request.urlopen(url, timeout=float(config.request_timeout_sec)) as response:
+-            return json.loads(response.read().decode("utf-8", errors="replace"))
+-    except urllib.error.HTTPError as exc:
+-        body = exc.read().decode("utf-8", errors="replace")
++    requested_label = _requested_yolo_label(values)
++    max_attempts = 5 if requested_label else 1
++    last_payload: dict[str, Any] | None = None
++
++    for attempt in range(1, max_attempts + 1):
+         try:
+-            payload = json.loads(body)
+-        except Exception:
+-            payload = {"ok": False, "error": body.strip() or f"YOLO /xyz HTTP {exc.code}"}
++            with urllib.request.urlopen(url, timeout=float(config.request_timeout_sec)) as response:
++                payload = json.loads(response.read().decode("utf-8", errors="replace"))
++        except urllib.error.HTTPError as exc:
++            body = exc.read().decode("utf-8", errors="replace")
++            try:
++                payload = json.loads(body)
++            except Exception:
++                payload = {"ok": False, "error": body.strip() or f"YOLO /xyz HTTP {exc.code}"}
++            if not isinstance(payload, dict):
++                payload = {"ok": False, "error": f"YOLO /xyz HTTP {exc.code}: non-object JSON response"}
++            payload.setdefault("ok", False)
++            payload.setdefault("error", f"YOLO /xyz HTTP {exc.code}")
++
+         if not isinstance(payload, dict):
+-            payload = {"ok": False, "error": f"YOLO /xyz HTTP {exc.code}: non-object JSON response"}
+-        payload.setdefault("ok", False)
+-        payload.setdefault("error", f"YOLO /xyz HTTP {exc.code}")
+-        return payload
++            payload = {"ok": False, "error": "YOLO /xyz returned a non-object JSON response"}
++        payload["pose_fetch_attempt"] = attempt
++        payload["pose_fetch_max_attempts"] = max_attempts
++        last_payload = payload
++        if payload.get("ok"):
++            return payload
++        if attempt < max_attempts:
++            time.sleep(0.15)
++
++    return last_payload or {"ok": False, "error": "YOLO pose fetch failed"}
+
+
+ def _nested(data: Any, *keys: str) -> Any:
