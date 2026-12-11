@@ -41,6 +41,19 @@
 | F15 | 作业平台载荷仍无样本；新线索：`g1d_arm_command_http_relay` 监听 **18088**，历史日志里有 rosbridge 客户端发布 `/g1d_body_control/task_command` 与 `/arm_control/task_command` | Q31：PLACE/RESET 样本改由 C3-06 去查 relay 日志 |
 | F16 | 两个十六进制值仍抄错（`/config/model_router` 的 `revision`、`SHYH(1).pt` 的 SHA-256 都是 65 个字符）；Codex 自报的字符数不可信 | 新增 C3-07：用比较命令而不是人工转录 |
 
+### 0.1c Codex 第三轮现场核对的结果（2026-12-10 18:58–19:13；详见 inventory §12.13）
+
+| # | 现场事实 | 对规范/待确认项的影响 |
+|---|---|---|
+| F17 | 作业平台发布记录在 Box 本地 SQLite（239 条 `operations`）。**平台实际发的 PICK/RESET：`{"task_id":"platform_<UUID>","phase":"PICK","target_object":"","params":{}}`**，`target_object` 是空串，没有 `target_height_m`；回包 `DONE`。库里 `language_*`、`strategy` 全是 0 条；`target_height_m` 只有 1 条（操作员网页发的 0.9，11-06） | Q31 样本入账；Q24 的前提再次确认；与你贴的载荷有三处不同，且与 fd7c511 的 `parse_request` 矛盾 → Q37 |
+| F18 | 现场运行树 = `fd7c511`（靠清单比对）；部署目录没有 `.git`、没有版本文件；Box 上另有一份 RDP 克隆（`feat/cmd-monitor`，HEAD `f44a3bd`，`origin` 上没有这个分支和提交，可能只在 Box 本地）；没有别的 Box 的线索 | Q27 关闭；Box 上的未推送提交提示你留意 |
+| F19 | 现场没有 `g1_kinematics`、pinocchio、coal，没有 `--workspace-obstacles` | Q16：避障现场未部署；`avoidance.md` 的“现场”列写“未部署” |
+| F20 | 吸盘真空命令的真实路径：节点 → SSH 到 164 → `curl 127.0.0.1:18080/api/v1/command`（164 的 `suction_api_proxy.py`，`0.0.0.0:18080`，静态没找到鉴权）；Box 自己的 18080 是另一个 Java 服务，节点不走它 | Q32/Q33：`end_effector profile` 的 IO 接口按这条写；并入 Q36 的“无鉴权入口”清单 |
+| F21 | **升降状态服务在 164 的 28089，不在默认的 28087**；Box 和 164 都没有 28087 监听；启动命令没有 `--lift-height-status-url`；近 14 天没有任何 `[height_driver]` 日志 | Q35：我推断在这套参数下 PICK 带 `target_height_m` 会 `HEIGHT_ADJUST` 失败（未运行验证）；0.38 − 0.7 的疑点没有拿到数据 → C4-04 |
+| F22 | **18088 作业平台入口（`arm_command_relay.py`，`0.0.0.0:18088`）：无鉴权、无请求日志**；`POST /api/arm_task`，缺 `command` 时只用 `task_id/phase/target_object` 组装（所以 `target_height_m` 等字段会被丢），然后**重复发布**；journal 只有健康检查 `GET`（31065 次），没有 `POST` | 并入 Q36（升级为手臂入口）；Q38（重复消息）；relay 源码待读 → C4-01 |
+| F23 | 节点对同一 `task_id` 的重复消息不去重：后到的得到 `REJECTED / BUSY` | Q38 |
+| F24 | 两个十六进制值已核对：`revision = sha256:a46daf1c…499a39`（64 位，相等），`SHYH(1).pt = 3f1826a1…441bd0e`（64 位） | F16 关闭 |
+
 ### 0.2 你的第二批答复（2026-12-10）与落实
 
 | Q | 你说的 | 我怎么落实 |
@@ -146,7 +159,7 @@ flowchart LR
 | Q13 | stereo_grid 适配 | **恢复为必做**（随 Q34：纯视觉首选 provider 没有后端一次性入口）；方案不回复=按推荐 | 见 Q13 详述 |
 | Q14 | 仲裁阈值 | **已答复**（§0.2）：纯视觉优先，无正常输出才用 PnP | 纯视觉 = `DetectLocalize`（Q34）；质量三档：`unreliable` 算无正常输出（→ PnP），`degraded` 照常用（Q34 方案，按推荐） |
 | Q15 | 标签词表 | **已定**（D3）；余项已证实（F6：数字类无显式尺寸） | 进“已知限制” |
-| Q16 | 是否读 g1-kinematics | **已答复，已读**（inventory §5.3） | 代码在特性分支；现场用哪个 → C3-03 |
+| Q16 | 是否读 g1-kinematics | **已答复，已读**（inventory §5.3）；现场核对完（F19） | 代码在特性分支；现场未部署，避障“现场”列写“未部署” |
 | Q17 | 避障开/关/降级 | 不回复=按（修订后的）推荐 | |
 | Q18 | IK 约束模式 | 不回复=按推荐 | |
 | Q19 | 加速度限 | 不回复=按推荐 | |
@@ -157,16 +170,18 @@ flowchart LR
 | Q24 | **PICK 策略切换器的形态** | **已答复，已关闭**：规则 v2 定稿，字段名 `language_prompt` 和 `strategies` 能力声明已确认 | 现行代码都不识别，规范标“待实现” |
 | Q25 | **需求传 Git：推到哪里** | **已解决** | 文档位置：`draft/interface-spec` 的 `docs/interfaces/` |
 | Q26 | **stereo_grid 现场是否用于生产抓取** | **已答复，随 Q34 修订**：接入是调试级，算法是纯视觉首选 | Q13 恢复为必做 |
-| Q27 | **规范“现状”用哪个版本** | **已答复，已核对**（F11）：现场 = fd7c511；余：其他副本/多台 Box → C3-02 | 默认双列（现场/目标） |
+| Q27 | **规范“现状”用哪个版本** | **已答复，已核对，关闭**（F11、F18）：现场 = fd7c511 | 默认双列（现场/目标） |
 | Q28 | **18086 远程控制服务会不会写机械臂** | **已答复，已静态复核**（F13）：底盘移动遥控，不写机械臂 | 无鉴权 + `0.0.0.0` → Q36（提示） |
 | Q29 | **YOLO 规范基线** | **已答复**：以 GitHub 端为最新 | 上游 `main`，12-10 复查仍是 `d7b4c04` |
 | Q30 | **时间同步** | **已答复**：都可以，由我负责；实测数据已到（F14） | 新增 `time-sync.md`，只写文档 |
-| Q31 | **作业平台实际发的 JSON 样例** | **部分已答复**：PICK 样本已给（无语言字段）；PLACE/RESET/统计 → C3-01、C3-06 | Q24 规则的前提已确认 |
+| Q31 | **作业平台实际发的 JSON 样例** | **已核对，关闭**（F17）：平台 PICK/RESET 原文已取得；与你贴的有出入 → Q37 | Q24 规则的前提已确认 |
 | Q32 | **现场物理末端** | **已答复**：吸盘；长期可选、软件快改配置 | 引出 Q33 |
 | Q33 | **吸盘的“作用点”现在由什么定义** | **已答复，已关闭**【用户】：0.11 m 由人工在外部补偿；平台标记末端会带 | 部署线 `tcp_m = 0` 加注 |
 | Q34 | **“纯视觉”指哪个 provider；质量低怎么判、不可靠要不要输出** | provider 已答复；质量由我拿主意：三档方案，按推荐（见详述） | 改了我之前“质量低照常用”的理解 |
 | Q35 | **`target_height_m` 驱动升降立柱** | **已答复**【用户】：桌面高度，可选；PICK/PLACE 都读 | 余：`target − 0.7` 的换算疑点 → C3-05 数据；升降不并入本轮接口 |
-| Q36 | **18086 底盘遥控服务无鉴权、绑定 `0.0.0.0`** | **提示**（新增，不在接口范围） | 默认：规范只记录事实，不改现场 |
+| Q36 | **现场有三个无鉴权、绑定 `0.0.0.0` 的入口**：18086 底盘遥控、**18088 作业平台入口（手臂）**、164 的 18080 吸盘代理 | **提示**（升级；18088 与手臂接口直接相关） | 默认：规范只记录事实，不改现场 |
+| Q37 | **平台发的 PICK `target_object` 为空串，节点代码却应拒绝**（新增） | **待查**（C4-02、C4-03）；规范里“`target_object` 是否必填”暂不写死 | 默认：写“部署线 fd7c511 要求非空；现场记录里平台发空串且 DONE，原因未明” |
+| Q38 | **同一 `task_id` 的重复消息怎么处理**（新增） | **待你定**；默认按推荐 | 影响状态流是否出现 `REJECTED/BUSY` |
 
 ### 2.A 需要你来定
 
@@ -214,12 +229,28 @@ flowchart LR
 - 影响：这是安全不变式 2（一机一写者）的现场证据；如果它能写机械臂，“现场只有 `arm_task_node` 一个写者”就不成立。
 - 你的推荐：请你说明用途（或让 Codex 第二轮 C2-04 静态读代码给出结论）；规范里先写“现场写者：`arm_task_node`；潜在写者：18086 服务（待确认）”。
 
-**Q36 18086 底盘遥控服务：无鉴权、绑定 `0.0.0.0`（提示，不在接口范围）**（新增，来自 F13）
-- **状态（2026-12-10）：提示，不需要你立刻答复**。
-- 事实【C，静态读代码，没有调用过】：`g1d-remote-control.service` 开机自启，监听 `0.0.0.0:18086`，`REMOTE_CONTROL_EXECUTE_ENABLED=1`；提供 `POST /api/command`、`POST /api/stop`；代码里没找到鉴权检查，CORS 为 `*`。
-- 问题：同一网络里的任何主机（或任何网页）都能让底盘动起来，这是你们要的吗？
-- 影响：不影响机械臂接口规范；但属于现场安全面。我的规范只把它记为“底盘遥控，不写机械臂”，不改它。
-- 你的推荐：规范里只记录事实，不改现场；你若想收紧（绑定内网地址、加令牌），另立运维任务，不并入本轮。
+**Q36 现场有三个无鉴权、绑定 `0.0.0.0` 的入口（提示）**（新增，来自 F13、F20、F22）
+- **状态（2026-12-10）：提示，不需要你立刻答复**；第三轮后升级：其中一个（18088）直接是**手臂任务入口**。
+- 事实【C，静态读代码，没有调用过】：
+  1. **18088**（Box，`arm_command_relay.py`）：`POST /api/arm_task` → 发布到 `/arm_control/task_command`；没有鉴权、没有请求日志。同一网络里的任何主机都能让手臂收到 PICK、E_STOP 等任务（取决于 `phase`）。
+  2. **18086**（Box，`g1d-remote-control.service`）：底盘移动遥控，`REMOTE_CONTROL_EXECUTE_ENABLED=1`，CORS `*`，没有鉴权。
+  3. **18080**（164，`suction_api_proxy.py`）：吸盘真空代理（`suck/release/init/stop/set_params`），没有鉴权。
+- 问题：同一网络里的任何主机（或任何网页）都能让手臂/底盘/吸盘动起来，这是你们要的吗？
+- 影响：不改变手臂接口的字段，但外部接口文档必须如实写“v1 没有鉴权，部署靠网络隔离”；`test-plan.md` 里也要有“上机时网络隔离”这一条现场条件。
+- 你的推荐：规范只记录事实、不改现场；你若想收紧（绑定内网地址、加令牌、让 relay 对 `phase` 做白名单），另立运维任务，不并入本轮。
+
+**Q37 平台发的 PICK `target_object` 为空串，fd7c511 却应该拒绝**（新增，来自 F17）
+- **状态（2026-12-10）：待查**。
+- 事实：Box 审计库里最近一条平台 PICK（2026-11-27 10:39）是 `{"task_id":"platform_…","phase":"PICK","target_object":"","params":{}}`，回包 `DONE` 并带 `vision_result.selected_label "31019915"`。fd7c511 的 `parse_request`（L332-336）对这种请求会抛 `ValueError` → `REJECTED/INVALID_REQUEST`。节点文件 mtime 是 11-26 11:01，早于这条记录，所以“当时是旧代码”不能直接成立（进程启动时间没核对）。
+- 我想过的可能：①当时跑的代码和现在不同；②审计库存的 payload 是网页控制台复述后的形状，不是节点收到的原文；③relay 往 payload 里补了东西，而审计库没记；④我读漏了某条分支。我不下结论。
+- 影响：`external-arm-task-api.md` 里 `target_object` 是否必填、空串的含义（“视觉挑哪个算哪个”？）。
+- 你的推荐：规范暂记“部署线 fd7c511 要求 PICK 的 `target_object` 非空；现场记录里平台发空串且成功，原因未明”；C4-02/C4-03 查清再定。你若直接知道平台为什么发空串，告诉我一句就行。
+
+**Q38 同一 `task_id` 的重复消息怎么处理**（新增，来自 F22、F23）
+- **状态（2026-12-10）：待你定；不回复就按推荐写**。
+- 事实：18088 relay 会把同一条命令“重复发布”（次数和间隔未知，C4-01）；fd7c511 对 `task_id` 不去重，第一条开始执行后，后到的重复消息得到 `REJECTED / BUSY`，所以同一个 `task_id` 的状态流里会混进一条 `REJECTED/BUSY`。
+- 影响：状态消费方（平台）看到同一任务既 `RUNNING` 又 `REJECTED`；一致性测试要不要覆盖。
+- 你的推荐：规范（目标行为）写成“同一 `task_id` 且该任务仍在执行或刚结束 → 忽略重复消息，不另发状态；消费方也要容忍重复”；部署线现状标“未实现，会回 `BUSY`”，不在本轮改代码。
 
 **Q29 YOLO 规范基线用哪个？**（新增，来自 F6）
 - **状态（2026-12-10）：已答复**——用 GitHub 端内容作为最新。YOLO 基线 = `logeee/YOLO_YAN_COORDINATION@main`（12-10 复查仍是 `d7b4c04`）；现场差异（C2-03）另标。一般原则：代码内容以 GitHub 为最新，现场只记录“已部署的是哪一版”。
@@ -234,7 +265,7 @@ flowchart LR
 - 你的推荐：本轮只记录；你的偏好是 chrony/PTP，建议之后单独立一个“统一时间源”任务，并把它作为 `capture_stamp.verified=true` 的前提。
 
 **Q31 作业平台实际发的 JSON 样例**（新增，来自 F10）
-- **状态（2026-12-10）：部分已答复**——你贴了一条实际发布的 PICK（`task_id`、`phase`、`target_object`、`target_height_m`，无语言字段，见 inventory §12.9），所以 Q24 规则 v2 的前提已经确认：现行平台不发 `language_instruction`（用新字段 `language_prompt` 触发 VLA 不会与现有载荷冲突）。PLACE、RESET、其他 phase 的样本与整体统计仍请 Codex 查（C3-01，已在任务单里标注“PICK 已有样本”）。你贴的样本里 `"XiongMao"` 后缺一个逗号，我按粘贴笔误处理。
+- **状态（2026-12-10）：已核对，关闭**——第三轮 C3-01 取到了平台 PICK/RESET 的原文和回包（F17、inventory §12.13 ①），**形状与下面你贴的有出入（Q37）**。原先：你贴了一条实际发布的 PICK（`task_id`、`phase`、`target_object`、`target_height_m`，无语言字段，见 inventory §12.9），所以 Q24 规则 v2 的前提已经确认：现行平台不发 `language_instruction`（用新字段 `language_prompt` 触发 VLA 不会与现有载荷冲突）。PLACE、RESET、其他 phase 的样本与整体统计仍请 Codex 查（C3-01，已在任务单里标注“PICK 已有样本”）。你贴的样本里 `"XiongMao"` 后缺一个逗号，我按粘贴笔误处理。
 - 问题：现场日志里没有任何作业平台请求。
 - 影响：外部接口的“现行取值域”（`target_object` 的实际值、有没有 `vision`/`params`/`arm_side`）只能按代码写。
 - 你的推荐：你直接贴 PICK、PLACE、RESET 各一条真实命令和对应的状态回包即可；不需要现场操作。
@@ -272,7 +303,9 @@ flowchart LR
 - **状态（2026-12-10）：已答复**【用户】——`target_height_m` 是**桌面高度**；抓取或放置任务需要调整桌面高度时才传这个参数；**可选，不是必填**。
 - 我对照 fd7c511 核对：缺省时跳过（状态 `stage=HEIGHT_ADJUST_SKIPPED`，`error_message="no_target_height_m"`，这是 `RUNNING` 里的信息性文字，不是失败）；**PICK 与 PLACE/RELEASE 都读它**（抓取失败致命、放置非致命）。
 - 规范这样写：`target_height_m`：可选，有限实数，米，桌面高度（用户）；PICK 与 PLACE/RELEASE 都可带；缺省 = 不调整；收到后部署线可能先动升降立柱再动手臂（副作用与写者如实标注：升降由 164 上的 SDK 二进制直接发，不经 guardian）；换算和范围检查属升降一侧，不属于手臂接口。一致性测试里加“缺省 → `HEIGHT_ADJUST_SKIPPED`”。
-- 我留一个**不阻塞**的疑点：代码换算 `desired = target_height_m − robot_base_min_height_m(0.7)`，桌面高度 0.38 m 会得到 −0.32 m，我读不出下位机会不会截断、`physical_height_m` 是什么口径。C3-05 要的 journal 行 `[height_driver][target_calc]` 会打印这些数，等 Codex 回来我对一下，你不用回答。
+- 我留一个**不阻塞**的疑点：代码换算 `desired = target_height_m − robot_base_min_height_m(0.7)`，桌面高度 0.38 m 会得到 −0.32 m，我读不出下位机会不会截断、`physical_height_m` 是什么口径。C3-05 要的 journal 行没有（近 14 天没有一次带 `target_height_m` 的任务走到升降）→ 改查源码（C4-04）。
+- **第三轮后的新事实（F21、F22）**：①升降状态服务在 164 的 **28089**，不是代码默认的 28087，Box 上也没有 `--lift-height-status-url`；②平台经 18088 relay 发来的命令，relay 只用 `task_id/phase/target_object` 三项组装，`target_height_m` 会被丢（relay 源码待读，C4-01）。我的推断：**现在这套现场配置下，`target_height_m` 要么到不了节点（被 relay 丢），要么到了也会让 PICK 因读不到升降状态而失败**（我没有运行验证）。
+- 影响：规范照“可选、桌面高度”写；但“现场是否真的在用这个字段驱动升降”需要你确认。你的推荐：规范写目标行为，现场状态标“未生效/未验证”；要不要让它在现场生效（改 relay 透传、改升降状态地址）是第二轮的**行为变化**，不在本轮。
 
 **Q1 治理：评审与合并走哪条线？**
 - **状态（2026-12-10）：已答复**——按推荐，但**不要放在同事 `main`**，`main` 留着及时/实时同步最新代码。落实：规范不进 `main`，我也不向 `main` 推任何东西；留在 `draft/interface-spec`，你审完合到 `safety/integration`（或你另指的分支）；契约版本文档写 1.3。
@@ -349,17 +382,26 @@ flowchart LR
 | C2-06 | Q30 | 两台机器时间同步配置 | P2 | 已核对：见 F14 |
 | C2-07 | Q24 | VLA 现场副本的指纹与是否有人在听 8777 | P2 | 部分：缺 `right_only` 文件；无 VLA 服务、8777 无监听 |
 
-**第三轮任务（已写，等你交 Codex）**：`codex-requests/codex_任务_第三轮补充只读核对.md`，提示词在 `给Codex的提示词_第三轮.md`。
+**第三轮任务（Codex 已回填 2026-12-10 19:43；结果见 §0.1c 和 inventory §12.13）**：`codex-requests/codex_任务_第三轮补充只读核对.md`，提示词在 `给Codex的提示词_第三轮.md`。
+
+| 任务 | 对应 | 要查的事实 | 优先级 | 结果 |
+|---|---|---|---|---|
+| C3-01 | Q31 | 作业平台“发布记录”在哪、PICK/PLACE/RESET 各一条脱敏**原文**与对应状态回包；`target_object`/`language_instruction`/`strategy` 是否出现及次数 | P0 | 已核对：见 F17（与你贴的有出入 → Q37） |
+| C3-02 | Q27 | 部署元数据、`/home/robot/` 下其他副本、多台 Box 的线索（只读，不登录别的机器） | P0 | 已核对：见 F18 |
+| C3-03 | Q16 | 现场有没有 `g1_kinematics`、用的哪个分支/提交、`G1_KINEMATICS_PATH`、避障开关是否未开 | P1 | 已核对：见 F19（现场未部署） |
+| C3-04 | Q32/Q33 | 18080 吸盘真空服务：谁在听、监听地址、鉴权、命令名、会不会写 `rt/lowcmd` | P1 | 已核对：见 F20 |
+| C3-05 | Q35 | 升降路径的现场只读事实：谁在提供 28087 升降状态、`g1d_height_control` / `g1d_simple_control` 是否存在（只看文件事实，不执行）、journal 里 `[height_driver]` 日志行（同时是真实 PICK 样本的来源） | P1 | 部分：28087 无监听、服务在 28089；无日志样本；源码数值口径未读 → C4-04 |
+| C3-06 | Q31 | 作业平台实际走哪条路进来：`g1d_arm_command_http_relay`（18088）与 `/g1d_body_control/task_command` 的谁在用、有没有请求日志（只读，不调用 18088；日志里只取 `task_id/phase/target_object/target_height_m` 和状态回包） | P1 | 部分：18088 relay 入口、无鉴权、无日志；源码细节未读 → C4-01 |
+| C3-07 | F16 | 用比较命令（不是人工转录）复核两个值：`/config/model_router` 的 `revision` 是否等于 `sha256:a46daf1c2368b0fe0962f9a91048678399c3b432441b23ceeeade81b28499a39`；`models/SHYH(1).pt` 的 SHA-256（按 8 位一组分行输出，并附 `wc -c`）。只要回答“相等/不相等”和命令输出 | P2 | 已核对：见 F24 |
+
+**第四轮任务（已写，等你交 Codex；都很小，只读）**：`codex-requests/codex_任务_第四轮补充只读核对.md`，提示词在 `给Codex的提示词_第四轮.md`。
 
 | 任务 | 对应 | 要查的事实 | 优先级 |
 |---|---|---|---|
-| C3-01 | Q31 | 作业平台“发布记录”在哪、PICK/PLACE/RESET 各一条脱敏**原文**与对应状态回包；`target_object`/`language_instruction`/`strategy` 是否出现及次数 | P0 |
-| C3-02 | Q27 | 部署元数据、`/home/robot/` 下其他副本、多台 Box 的线索（只读，不登录别的机器） | P0 |
-| C3-03 | Q16 | 现场有没有 `g1_kinematics`、用的哪个分支/提交、`G1_KINEMATICS_PATH`、避障开关是否未开 | P1 |
-| C3-04 | Q32/Q33 | 18080 吸盘真空服务：谁在听、监听地址、鉴权、命令名、会不会写 `rt/lowcmd` | P1 |
-| C3-05 | Q35 | 升降路径的现场只读事实：谁在提供 28087 升降状态、`g1d_height_control` / `g1d_simple_control` 是否存在（只看文件事实，不执行）、journal 里 `[height_driver]` 日志行（同时是真实 PICK 样本的来源） | P1 |
-| C3-06 | Q31 | 作业平台实际走哪条路进来：`g1d_arm_command_http_relay`（18088）与 `/g1d_body_control/task_command` 的谁在用、有没有请求日志（只读，不调用 18088；日志里只取 `task_id/phase/target_object/target_height_m` 和状态回包） | P1 |
-| C3-07 | F16 | 用比较命令（不是人工转录）复核两个值：`/config/model_router` 的 `revision` 是否等于 `sha256:a46daf1c2368b0fe0962f9a91048678399c3b432441b23ceeeade81b28499a39`；`models/SHYH(1).pt` 的 SHA-256（按 8 位一组分行输出，并附 `wc -c`）。只要回答“相等/不相等”和命令输出 | P2 |
+| C4-01 | Q36、Q38、Q35 | `arm_command_relay.py` 的源码核对：POST 处理与“组装命令”函数的原文（哪些字段透传、`command` 字段是否整段透传）、“重复发布”的次数与间隔、监听/启动方式、文件指纹；以及 `ps` 里它的启动时间 | P0 |
+| C4-02 | Q37 | 审计库的结构与完整行：`operations`/`status_events` 的建表语句；那三条平台记录（PICK/RESET + 一条别的 phase）的**全部列**；同一 `task_id` 的状态事件序列；`actor`/`client_ip`/`delivery_status` 的取值与计数；库里最后一条 `platform_` 记录的时间 | P0 |
+| C4-03 | Q37 | 当时跑的是哪份代码：节点进程（PID 8409）的启动时间、`vision-arm-control-refactor.service` 的 `ActiveEnterTimestamp`、`journalctl` 里最早能看到的日期；Box 上 `arm_task_node.py` 的 mtime（已有）；11-27 前后 service 是否重启过（只读 `journalctl -u … --since`） | P1 |
+| C4-04 | Q35 | 164 上两份源码的数值口径：`g1d_height_control.cpp` 里 `target_height_m` 的单位、是否限幅（上下限值）、`HeightAdjust` 调用；`g1d_simple_control.cpp` 的 `stop` 分支到底调用了什么（是否停升降）；`g1d_lift_height_service.py` 的返回字段（`hispeed_y_m / physical_height_m / lift_offset_m / offset_valid` 怎么算）、监听地址 | P1 |
 
 ### 2.C 我继续纸面推进（不需要你回复）
 

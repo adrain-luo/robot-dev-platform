@@ -450,3 +450,40 @@ python3 scripts/arm_task_node.py --urdf ./g1_d.urdf --transform-source handeye -
 
 **⑧ 仍然未核对（转第三轮）**：作业平台载荷样本（C3-01、C3-06）、`g1-kinematics` 现场状态（C3-03）、18080 吸盘服务（C3-04）、升降路径（C3-05）、两个哈希（C3-07）、`/home/robot` 其他副本与多台 Box（C3-02）。
 
+### 12.13 Codex 第三轮回填（2026-12-10 18:58–19:13）与我的交叉验证
+
+回填文件：`onbox-findings/20261210_robot-192.168.40.47-round3.md`、`…_unitree-192.168.123.164-round3.md`（已扫描，无口令/token；`***` 只出现在抬头的脱敏说明里）。C3-01～C3-07 都有回复。标记同前：【C】Codex 报告、【V】我验证、【I】我的推断。
+
+**① 作业平台的发布记录（C3-01）【C + V】**：在 Box 本地 SQLite `/home/robot/.local/share/vision_arm_control/arm_web_console.sqlite3`（8,138,752 B，只用 `mode=ro` + `SELECT` 读；没有拷贝）。表 `operations`（239 条，2026-07-28 10:49 → 2026-11-27 10:39，我核对了 epoch 换算）和 `status_events`（250 条，2026-11-26 13:57 → 2026-12-08 11:31）。
+- 统计：phase `E_STOP=73、PICK=62、PLACE=12、RESET=88、RESUME_HOME=4`；`target_object` 非空 43 条，取值 `31019915=31、33013181=2、33013189=3、XiongMao=7`；`language_instruction / language_prompt / strategy / strategies / vision` 全是 0 条；`params` 239 条（每条都有）；`arm_side` 16 条；**`target_height_m` 只有 1 条**，`0.9`，是 2026-11-06 操作员网页发的 PICK（`arm_pick_31019915_…`），不是平台发的。
+- **平台发的原文**（`actor=ROS/HTTP relay`、`client_ip=ros2`、`delivery_status=EXECUTED`；`task_id` 形如 `platform_<UUID>`）：
+  - PICK（2026-11-27 10:39:10）：`{"task_id":"platform_882be714-…","phase":"PICK","target_object":"","params":{}}`，状态回包 `exec_status 2 / DONE / stage DONE`，带 `vision_result{model_id, model_path, selected_label "31019915", selected_class_id 0}`；
+  - RESET（10:39:43）：同样形状，`target_object:""`，回包 `DONE`、`stage IDLE`。
+  - 操作员网页发的 PLACE（2026-11-26 14:27，`actor=operator`、`client_ip=192.168.40.46`、`delivery_status=PUBLISHED`）：`{"task_id":"arm_place_…","phase":"PLACE","target_object":"","params":{}}`，回包 `DONE`。
+  - 状态回包的真实字段：`task_id, phase, arm_side, exec_status, status_text, stage, error_code, error_message, message, timestamp`，PICK 完成时多一个 `vision_result{…}`。
+- **与你贴的载荷有三处不同**：①记录里没有 `target_height_m`；②平台 PICK 的 `target_object` 是**空串**；③多了 `"params":{}`。你贴的 `task_0001 / XiongMao / 0.38` 在 Codex 给出的统计里没有出现（它没有逐条列 task_id，我不下“库里没有”的结论）。
+- **与代码矛盾，已列为疑点【V】**：fd7c511 的 `parse_request`（`node/arm_task_node.py` L332-336）对 PICK 且 `target_object` 为空且没有 `params.target_torso/mock_torso` 的请求直接抛 `ValueError`，应得 `REJECTED/INVALID_REQUEST`；但这条记录的回包是 `DONE`，还带 `selected_label`。节点文件 mtime 是 2026-11-26 11:01，早于这条记录，所以不能用“当时跑的是旧代码”轻易解释（进程可能更早启动，没有核对）。→ 第四轮 C4-02/C4-03。**在查清之前，规范里“PICK 的 `target_object` 是否必填”不写死。**
+- 小注：库文件 mtime（11-26 14:12）早于最新记录（11-27 10:39），可能是 WAL 模式下主文件没更新【I，未核对】。库里 `operations` 在 11-27 之后没有新记录，而 `status_events` 到 12-08，所以这份审计不一定覆盖最近两周。
+
+**② “现状”补证（C3-02）【C + V】**：运行进程 PID 8409，cwd `/home/robot/vision_arm_control_refactor`，命令行同 §12.1（没有 `--arm-backend`、`--workspace-obstacles`、任何 `--lift-height-*` / `--height-*`）。部署目录**没有 `.git`**，没有 `VERSION/COMMIT/MANIFEST` 类文件，只有 `docs/release_notes_20260902.md`。→ 现场“现状” = `base/deployed-d6a5522@fd7c511`（靠清单比对，不靠元数据），与 `deployed/body-watch@5057fbe` 不同。
+- `/home/robot/` 下还有：`vision_arm_control`（约 519 MB，是 Git 仓库，HEAD `e9942e1c…`、`main`，`third_party/YOLO_YAN_COORDINATION` 有修改）、多份 `vision_arm_control_coupled_ik_*`、`yx`（377 MB）、`backup_pre_arm_side_20261113`、`backups`、`embodied-model-platform-g1d-20260915`（5.6 GB）、`embodied-platform-recovery`、`groot_g1d`、`robot_control_origin`。**另有一份 RDP 克隆 `/home/robot/abyss/project/robot-dev-platform`，分支 `feat/cmd-monitor`，HEAD `f44a3bd1f3c9…`**。我查了：`origin` 上没有叫 `feat/cmd-monitor` 的分支，这个提交在我本地也没有，所以**可能是只存在于 Box 上的未推送提交**【I】。它是不是在运行，Codex 没查。
+- `~/.ssh/config` 只有别名 `github-yx`、`macos-yx`（127.0.0.1）、`ali`（一个公网地址）；`/etc/hosts` 没有别的 Box。→ 没有“另一台 Box”的线索。
+
+**③ g1-kinematics（C3-03）【C】**：Box 和 164 都没有 `g1_kinematics*` 目录；`pip list` 没有 `g1_kinematics`、pinocchio、coal；164 有 `ros-foxy-ompl 1.5.0`；没有 `G1_KINEMATICS_PATH`、`G1_SNAPSHOT_DIR`、障碍物环境变量；启动命令没有 `--workspace-obstacles`。→ 现场没有部署避障，与 fd7c511 没有避障层一致。
+
+**④ 吸盘真空链路（C3-04）【C + V】**：我读了 `hal/suction_driver.py`：节点**通过 SSH 到 164（`DEFAULT_API_SSH_HOST`）运行 `curl -sS -X POST http://127.0.0.1:18080/api/v1/command`**，请求体 `{"command":"suck"|"release"|"init","wait":true,"wait_timeout":…}`（L97-116），状态读 `/api/v1/status`，健康读 health URL。所以“本机 18080”是 **164 的 18080**：`suction-api-proxy.service` → `/home/unitree/es80z_api_proxy/suction_api_proxy.py`（15,445 B，mtime 2026-09-09）监听 **`0.0.0.0:18080`**（PID 1198，用户 `unitree`），是把非 UI 请求转发到上游的 HTTP 反向代理（上游地址 Codex 脱敏了）；**静态代码没找到鉴权**；UI 里有 `init/suck/release/stop/set_params`；没有 `rt/lowcmd`、`rt/arm_sdk`、`ChannelPublisher`。仓库里另一份 `services/es80z_api_proxy/server.py`（4,378 B）**不是在跑的那份**。Box 自己的 18080 是另一个服务（Java，`digitaltwins-payload-service` 7.6.0-SNAPSHOT，用户 `robot`，未读内部），Box 的 18089 是 `es80z-api.service`（ES80Z Modbus）；按我对代码的读法节点不走 Box 的 18080。
+
+**⑤ 升降路径（C3-05）【C + V + I】**：
+- **Box 和 164 都没有 28087 监听**（我之前以为的端口）。164 的 `g1d-lift-height.service`（enabled，PID 956）运行 `/home/unitree/G1D_SLAM/scripts/g1d_lift_height_service.py`，提供 `/api/lift_height`，**代码默认端口是 28089**。
+- `g1d_height_control`（3,861,576 B，sha256 `a4636324…18a`）和 `g1d_simple_control`（3,675,672 B，sha256 `363e9d81…85cf`）都在 164 的 `unitree_sdk2/build/bin`，源码在 `example/g1/g1d/`；前者命中 `rt/hispeed_state`、`target_height_m`、`HeightAdjust`、`ChannelSubscriber`；后者用 `client.Move` 和 **`client.HeightAdjust`**，没有 `rt/lowcmd`、`rt/arm_sdk`、`ChannelPublisher`。→ 之前我担心的“`g1d_simple_control … stop` 只停底盘、不停升降”，**现在知道它同时有 `HeightAdjust` 客户端调用，能不能停住升降还要看那一段源码**（第四轮）。
+- Box 和 164 的 journal（14 天）都没有 `[height_driver]` / `height_adjust` 日志 → 近两周没有一次带 `target_height_m` 的任务真正走到升降；也没有真实的 `target_calc` 数据（我想用它回答“0.38 − 0.7 为什么是负数”的疑点，**没有拿到**）。
+- **【I，我的推断，没有运行验证】在现场这套启动参数下，PICK 带 `target_height_m` 会失败**：启动命令没有 `--lift-height-status-url`，所以默认读 Box 本机的 `http://127.0.0.1:28087/api/lift_height`；那里没有监听 → `read_lift_height_status` 抛 `HeightAdjustError`（`hal/height_driver.py` L166 起，错误文字 “Cannot read robot lift height status from …”）→ PICK 里这一步是致命的（`arm_task_node.py` L839 `raise TaskError("HEIGHT_ADJUST", …)`）→ 任务 `FAILED`。PLACE 因为是非致命，只发警告继续。要不要这样，需要你确认（见大纲 Q37）。
+
+**⑥ 作业平台入口 18088（C3-06）【C】**：Box 上 PID 3535（用户 `robot`）运行 `/home/robot/arm_command_relay.py --host 0.0.0.0 --port 18088 --topic /arm_control/task_command`，类名 `g1d_arm_command_http_relay`，创建 `std_msgs/msg/String` publisher；`GET /`、`/health`、`/api/health` 返回健康信息，**`POST /api/arm_task`（或 `/arm_task`）读 JSON，没有 `command` 字段时用 `task_id`、`phase`、`target_object` 三项组装命令，然后向 `/arm_control/task_command` 重复发布**；源码里**没有鉴权分支，也没有请求体日志或轮转**。journal 统计 `GET=31065、POST=0`（只有健康检查，没有请求载荷）。164 没有 18088；164 上 `/g1d_body_control/task_command` 的订阅者是 `services/g1d_body_control/node.py`（行 569-570）和 `/home/unitree/g1d_body_control/g1d_body_control_node.py`（行 568-569），状态话题 `/g1d_body_control/task_status`，类型 `std_msgs/msg/String` JSON；没有请求日志。
+- 我的推断【I，未读 relay 源码】：①C3-01 里平台那几条的形状（只有 `task_id/phase/target_object/params`）与“relay 缺 `command` 时用三项组装”吻合，**也就是说：平台经 relay 发来的 `target_height_m`、`arm_side`、`vision` 等字段，除非平台直接给整段 `command`，否则会被 relay 丢掉**；②relay “重复发布”意味着节点会收到同一 `task_id` 的多条相同消息；我读了 fd7c511 的 `on_task_request`（L262-300）：**没有按 `task_id` 去重**，第一条开始执行后，后到的重复消息会得到 `REJECTED / BUSY`（L296-298），状态话题上同一个 `task_id` 就会同时出现 `RUNNING…` 和 `REJECTED/BUSY`。重复几次、间隔多久不知道（C4-01）；**平台是否被这条 `BUSY` 迷惑，现场没有证据**。→ 第四轮 C4-01。
+- **安全提示**：这是接口里最重要的入口，它绑定在所有网卡上、没有鉴权，同一网络里的任何主机都能用 `POST /api/arm_task` 让手臂执行 PICK 或发 E_STOP 之类（取决于 `phase`）。
+
+**⑦ 两个哈希复核（C3-07）【C + V】**：Codex 这次用 `fold -w 8` 分组和 `wc -c`，我拼回去核对：`/config/model_router` 的 `revision` = `sha256:a46daf1c2368b0fe0962f9a91048678399c3b432441b23ceeeade81b28499a39`（64 位，与我推出的候选值**完全相等**，命令也报“相等”）；`models/SHYH(1).pt` 的 SHA-256 = `3f1826a1f4aef909131e87ea11b49c5179a9924234dec2208c99f07d0441bd0e`（64 位；第二轮转录里多了一个 `b`）。F16 关闭。
+
+**⑧ 仍未核对**：平台 PICK 的 `target_object` 为空为什么还能成功（C4-02/C4-03）；relay 的字段透传和去重（C4-01）；升降服务/二进制的数值口径与停止行为（C4-04）；Box 上 RDP 克隆是否在跑。
+
