@@ -17,8 +17,9 @@
 | 设定越限 | 位置钳到限位内；与当前指令相差超过 `max_target_jump_rad` 直接拒绝；前馈钳到 `tau_ff_limit_nm` |
 | 写帧异常 | 计数、下一拍重试，循环不退出 |
 | `release` 或 `systemctl stop` | G1D：3 s 内把刚度和前馈降到 0（阻尼不变）再停发；G1：权重降到 0 再停发 |
+| `disable`（操作员的软急停，负责人 2026-12-11 定） | 下一拍起就不发帧，全部关节立即失能（G1D 的手臂和腰会掉）；锁存 `disabled`，`reset` 之前拒绝 `engage`；之后那次 `engage` 在实测位置把刚度和前馈按 `recover_ramp_s`（3 s）从 0 线性升回，不突变。只有 G1D（lowcmd）支持，G1 上拒绝 |
 
-**只有 `release` 会停发。** 速度上限 1.0 rad/s（与平台 ArmLoop 的硬上限一致）、加速度上限 10 rad/s²，都在 `configs/g1d.json` 里，Box 只能请求更小的刚度（`kp_scale ≤ 1`），不能请求更大的。
+**只有 `release` 和 `disable` 会停发**，守护层自己的任何自动反应（设定过期、失联、lowstate 过期、第三方帧）都是保持。 速度上限 1.0 rad/s（与平台 ArmLoop 的硬上限一致）、加速度上限 10 rad/s²，都在 `configs/g1d.json` 里，Box 只能请求更小的刚度（`kp_scale ≤ 1`），不能请求更大的。
 
 **刚度与拖拽。** 设定里每组可带 `kp_scale`（0–1），只在这条设定有效期内生效；守护层一旦因任何原因保持（设定过期、失联、急停、释放），各组都回到满刚度。刚度变化按 `stiffness_ramp_s`（0.25 s 走完 0↔1）渐变，不突变。`kp_scale = 0` 就是拖拽：该组的指令角跟着实测角走，阻尼换成 `compliant_kd`（2.0，同平台 `TEACH_KD`），所以手松开、刚度回来时手臂停在手放下的位置，不会弹回拖拽前的目标。
 
@@ -36,6 +37,7 @@ python3 -m g1_guardian.client --host 192.168.123.164 watch
 python3 -m g1_guardian.client --host 192.168.123.164 estop
 python3 -m g1_guardian.client --host 192.168.123.164 reset
 python3 -m g1_guardian.client --host 192.168.123.164 release
+python3 -m g1_guardian.client --host 192.168.123.164 disable   # 软急停：立即失能，手臂会掉
 ```
 
 systemd 单元见 `deploy/g1-guardian.service`。启动后守护层是 `idle`，**不发任何帧**，直到第一个客户端 `engage`；接管时才退出宇树运控（`ReleaseMode`），并把当前实测位姿作为保持目标。
@@ -44,17 +46,20 @@ systemd 单元见 `deploy/g1-guardian.service`。启动后守护层是 `idle`，
 
 `configs/g1.json`（G1，arm_sdk）是草稿：只有权重渐变，没有平台 `ArmSdkSchedule` 那样的增益过渡，从未上机。服务默认拒绝草稿配置，要加 `--allow-draft-config`。
 
-## 协议（v1，UDP，每个数据报一个 JSON 对象）
+## 协议（v2，UDP，每个数据报一个 JSON 对象）
 
 ```json
-{"v":1,"type":"engage","client":"refactor-node","seq":1}
-{"v":1,"type":"setpoint","client":"refactor-node","seq":2,"epoch":7,"valid_for_ms":100,
+{"v":2,"type":"engage","client":"refactor-node","seq":1}
+{"v":2,"type":"setpoint","client":"refactor-node","seq":2,"epoch":7,"valid_for_ms":100,
  "groups":{"right_arm":{"q":[0.2,-0.25,0.0,0.9,0.0,-0.1,0.0],"tau_ff":[0,0,0,0,0,0,0],"kp_scale":1.0}}}
-{"v":1,"type":"heartbeat","client":"refactor-node","seq":3}
-{"v":1,"type":"estop","client":"web","seq":1}
-{"v":1,"type":"reset","client":"web","seq":2}
-{"v":1,"type":"release","client":"refactor-node","seq":9}
+{"v":2,"type":"heartbeat","client":"refactor-node","seq":3}
+{"v":2,"type":"estop","client":"web","seq":1}
+{"v":2,"type":"reset","client":"web","seq":2}
+{"v":2,"type":"release","client":"refactor-node","seq":9}
+{"v":2,"type":"disable","client":"refactor-node","seq":10}
 ```
+
+v2 = v1 加 `disable`（2026-12-11）。版本不同的报文一律拒绝（`bad_version`）：守护层和 Box 上的客户端（平台的守护层后端、refactor 的 `--arm-backend guardian`）要一起升级。
 
 守护层向最近 5 s 内发过消息的地址推送 `status`（G1D 配置 100 Hz），每条命令另有一条带 `ack` 的即时 `status`。字段见 `core.GuardianCore.status()`；`loop` 里有发帧周期的 p50 / p99 / 最大值和超时次数，可直接用作“控制周期抖动”的验收数据。
 
@@ -62,20 +67,21 @@ systemd 单元见 `deploy/g1-guardian.service`。启动后守护层是 `idle`，
 
 ## 访问控制（谁能发什么）
 
-两层，都只管 UDP 18090，报文格式不变（协议仍是 v1）：
+两层，都只管 UDP 18090：
 
 1. **防火墙**：`deploy/g1-guardian-firewall.nft`，由 `deploy/g1-guardian-firewall.service` 开机加载。只放行本机（`lo`）和 Box（`eth0` 上的 192.168.123.5），其余丢弃。Wi-Fi 那一侧、机器人网段上的其他设备都到不了守护层。
 2. **配置里的 `access`**：守护层自己按来源地址分角色判断，不依赖防火墙。配置里没有 `access` 段就不加载。
 
 | 角色 | 地址（`configs/g1d.json`） | 能发 |
 | --- | --- | --- |
-| `local`（本机） | 127.0.0.1、192.168.123.164（`--bind`） | 全部；`release` 不必是拥有者（本体上的命令行） |
-| `control`（Box） | 192.168.123.5 | 全部；`release` 只收当前拥有者 |
+| `local`（本机） | 127.0.0.1、192.168.123.164（`--bind`） | 全部；`release`、`disable` 不必是拥有者（本体上的命令行） |
+| `control`（Box） | 192.168.123.5 | 全部；`release`、`disable` 只收当前拥有者（已经停发时，`disable` 只是再锁存一次，谁发都收） |
 | `monitor` | 默认没有 | 收状态、`estop` |
 | 其他地址 | — | 不回应，也不推状态；日志每秒最多一行 `refused_source:<地址>` |
 
 - **拥有者 = `engage` 时的 client 名加上发 `engage` 的地址。** 别的地址抄同一个 client 名发设定、心跳或 `release` 都无效：心跳也不算拥有者还活着，真正的拥有者失联照样锁存 `link_lost`。
 - 急停锁存时仍然收 `release`（负责人 2026-11-26 定），同样只收拥有者或本机。
+- `disable` 同样只收拥有者或本机（负责人 2026-12-11 定）。Box 上别的程序要软急停，经运控核心的 `estop.sock` 发，由运控核心以拥有者身份转给守护层。
 - `monitor` 发的 `engage` 在退出宇树运控（`ReleaseMode`）之前就被拒绝。
 - 改地址时三处一起改：`configs/<机型>.json` 的 `access`、`deploy/g1-guardian-firewall.nft`、`deploy/g1-guardian.service` 的 `--bind`。`tests/test_guardian_access.py` 检查它们一致。
 - 挡不住的：同一网段里伪造源地址（要第 3 层报文签名，没做）；Box 上的任何程序都算 Box。
@@ -103,7 +109,8 @@ systemd 单元见 `deploy/g1-guardian.service`。启动后守护层是 `idle`，
 4. `estop` → `reset` → 客户端重新 `engage`：期间手臂不动。
 5. 平台经守护层接管后拖拽一只手，松手后手臂应停在松手处；拖拽中拔掉 Box 网线，手臂应在 0.25 s 内变硬、停在当时位置。
 6. `release`：手臂在约 3 s 内慢慢落下，而不是瞬间掉落；检查落下速度是否可接受，必要时调 `release_ramp_s`。
-7. 满负载（视觉、可视化、网页都在跑）下运行数小时，看 `loop.max_ms` 和 `overruns`。
+7. `disable`（手臂和上身下方先支撑好）：手臂和腰立即失能落下；`watch` 看到 `idle [disabled]`；`engage` 被拒（`disabled_latched`）；`reset` → `engage`：手臂在落下的位置 3 s 内逐渐变硬，不跳。
+8. 满负载（视觉、可视化、网页都在跑）下运行数小时，看 `loop.max_ms` 和 `overruns`。
 
 ## 测试
 

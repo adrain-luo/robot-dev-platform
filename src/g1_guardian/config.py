@@ -94,6 +94,8 @@ class GuardianConfig:
     max_target_jump_rad: float = 0.5
     engage_ramp_s: float = 0.0
     release_ramp_s: float = 3.0
+    # Stiffness ramp of the engage that follows a soft E-stop (disable). Owner's value 2026-12-11.
+    recover_ramp_s: float = 3.0
     release_motion_mode: bool = True
     arm_sdk_weight_motor: Optional[int] = None
     status_hz: float = 50.0
@@ -261,6 +263,7 @@ def config_from_dict(d: Dict[str, Any]) -> GuardianConfig:
         max_target_jump_rad=float(limits.get("max_target_jump_rad", 0.5)),
         engage_ramp_s=float(timing.get("engage_ramp_s", 0.0)),
         release_ramp_s=float(timing.get("release_ramp_s", 3.0)),
+        recover_ramp_s=float(timing.get("recover_ramp_s", 3.0)),
         release_motion_mode=bool(d.get("release_motion_mode", channel == "lowcmd")),
         arm_sdk_weight_motor=None if weight_motor is None else int(weight_motor),
         status_hz=float(timing.get("status_hz", 50.0)),
@@ -276,7 +279,7 @@ def config_from_dict(d: Dict[str, Any]) -> GuardianConfig:
         raise ConfigError("need 0 < min_valid_for_ms <= max_valid_for_ms")
     if cfg.link_timeout_s <= 0 or cfg.lowstate_stale_s <= 0:
         raise ConfigError("timeouts must be > 0")
-    if cfg.release_ramp_s < 0 or cfg.engage_ramp_s < 0 or cfg.stiffness_ramp_s < 0:
+    if cfg.release_ramp_s < 0 or cfg.engage_ramp_s < 0 or cfg.stiffness_ramp_s < 0 or cfg.recover_ramp_s < 0:
         raise ConfigError("ramps must be >= 0")
     if cfg.compliant_kd is not None and not (math.isfinite(cfg.compliant_kd) and cfg.compliant_kd >= 0):
         raise ConfigError("limits.compliant_kd must be a finite number >= 0")

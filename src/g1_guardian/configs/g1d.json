@@ -204,6 +204,7 @@
     "blackbox_seconds": 10,
     "engage_ramp_s": 0.0,
     "release_ramp_s": 3.0,
+    "recover_ramp_s": 3.0,
     "stiffness_ramp_s": 0.25
   }
 }

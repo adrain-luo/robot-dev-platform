@@ -145,7 +145,7 @@ class CoreServer:
         self._threads: List[threading.Thread] = []
         self._listener: Optional[socket.socket] = None
         self._estop_listener: Optional[socket.socket] = None
-        self.stats = {"estops": 0, "heartbeat_timeouts": 0, "disconnects": 0, "busy": 0}
+        self.stats = {"estops": 0, "disables": 0, "heartbeat_timeouts": 0, "disconnects": 0, "busy": 0}
 
     # ------------------------------------------------------------ lifecycle
     @property
@@ -529,15 +529,20 @@ class CoreServer:
             return
         client = str(msg.get("client") or "?")[:120]
         reason = str(msg.get("reason") or "")[:200]
-        self.stats["estops"] += 1
+        disable = msg["type"] == "disable"
+        what = "soft E-STOP (disable)" if disable else "E-STOP"
+        self.stats["disables" if disable else "estops"] += 1
         try:
-            self.core.estop(reason)
+            if disable:
+                self.core.disable(reason)
+            else:
+                self.core.estop(reason)
         except BaseException as exc:  # noqa: BLE001  the core latches before anything here can fail
             kind = (self._classify(exc) if self._classify else None) or default_classify(exc)
-            self.log(f"[g1_motion_core] E-STOP from {client} latched, but: {exc}")
+            self.log(f"[g1_motion_core] {what} from {client} latched, but: {exc}")
             self._estop_reply(sock, msg["seq"], ok=False, error=wire.error(kind, str(exc)))
             return
-        self.log(f"[g1_motion_core] E-STOP from {client}: {reason}")
+        self.log(f"[g1_motion_core] {what} from {client}: {reason}")
         self._estop_reply(sock, msg["seq"], ok=True)
 
     @staticmethod

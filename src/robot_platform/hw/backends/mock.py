@@ -28,6 +28,7 @@ from robot_platform.hw.backends.base import (
     LiftReader,
     LiftState,
     MotorSnapshot,
+    PermissionErrorMotion,
     StateSource,
     TorsoImu,
 )
@@ -203,8 +204,15 @@ class MockCommander(Commander):
 
     def prepare(self) -> None:
         self._monitor.check_free()
+        self.disabled = False
+
+    def disable(self) -> None:
+        # 仿真：停发即可（ArmLoop 不再调 write）
+        self.disabled = True
 
     def write(self, q, kp, kd, tau, *, mode_machine: Optional[int] = None) -> None:
+        if getattr(self, "disabled", False):
+            raise PermissionErrorMotion("软急停中：不发帧")
         self._seq += 1
         crc = (self._seq * 2654435761) & 0xFFFFFFFF   # 假 CRC：每帧不同即可
         self._monitor.note_own(crc)

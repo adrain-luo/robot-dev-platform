@@ -177,8 +177,9 @@ class MotionCore:
         """只停这一只手、锁在实测角（占用它的任务不受影响，要停任务用急停）。"""
         self._loop.hold_arm(arm)
 
-    def set_waist(self, yaw_rad: Optional[float] = None, pitch_rad: Optional[float] = None) -> None:
-        self._loop.set_waist(yaw_rad, pitch_rad)
+    def set_waist(self, yaw_rad: Optional[float] = None, pitch_rad: Optional[float] = None, *,
+                  max_speed: Optional[float] = None) -> None:
+        self._loop.set_waist(yaw_rad, pitch_rad, max_speed=max_speed)
 
     def hold_waist(self) -> None:
         self._loop.hold_waist()
@@ -397,6 +398,20 @@ class MotionCore:
             with self._lock:
                 self._transition = False
 
+    def disable(self, reason: str = "") -> None:
+        """软急停（操作员的，负责人 2026-12-11）：撤销全部租约、立即停发、全部关节失能，锁存到 reset_estop()。
+
+        直写后端由本进程停发；守护层后端请守护层停发（守护层以本进程为拥有者接受）。之后要
+        reset_estop()（经守护层时还要 reset_external_estop()）再 engage()，接管时刚度 3 s 从 0 渐升。
+        指令出口没确认时抛出：核心照样锁存，手臂改成急停保持（不会半失能）。"""
+        text = "软急停：全部关节已失能" + (f"（{reason}）" if reason else "") + "：确认现场安全后复位急停，再接管"
+        with self._lock:
+            self._latched = text
+            recs = self._revoke_locked("软急停")
+        for rec in recs:
+            rec.cancelled.set()
+        self._loop.disable(text)
+
     def estop(self, reason: str = "") -> None:
         """急停锁存：撤销全部租约、两手锁在实测角（退出拖拽）、禁止一切新运动，直到 reset_estop()。
 
@@ -608,6 +623,8 @@ class MotionCore:
     # ------------------------------------------------------------ 状态
     def safety(self, loop_status: Optional[dict] = None) -> SafetyState:
         """loop_status：调用方刚取过的 ArmLoop.status()（省一次）。"""
+        if self._loop.disabled:
+            return SafetyState.DISABLED
         if self._latched:
             return SafetyState.ESTOP_LATCHED
         st = loop_status if loop_status is not None else self._loop.status()
@@ -685,6 +702,7 @@ class MotionCore:
             "epoch": epoch,
             "latched": latched is not None,
             "latch_reason": latched,
+            "disabled": self._loop.disabled is not None,
             "safety": self.safety(loop_status).value,
             "leases": leases,
             "last_revoke": last,

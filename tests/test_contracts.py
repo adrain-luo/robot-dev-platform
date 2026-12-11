@@ -27,7 +27,7 @@ def _goal(**kw):
 
 
 def test_version_is_exported():
-    assert g1_contracts.CONTRACT_VERSION == CONTRACT_VERSION == "1.3"
+    assert g1_contracts.CONTRACT_VERSION == CONTRACT_VERSION == "1.4"
 
 
 def test_enum_values_are_stable_strings():
@@ -35,7 +35,7 @@ def test_enum_values_are_stable_strings():
     assert [r.value for r in Resource] == ["right_arm", "left_arm", "waist", "chassis", "lift", "right_tool"]
     assert [v.value for v in Verdict] == ["accepted", "clamped", "rejected"]
     assert {s.value for s in SafetyState} == {
-        "normal", "hold", "estop_latched", "stale_lowstate", "link_lost", "released"}
+        "normal", "hold", "estop_latched", "stale_lowstate", "link_lost", "released", "disabled"}
     assert Reason.STALE_EPOCH == "stale_epoch" and Reason.ESTOP_LATCHED == "estop_latched"
 
 

@@ -314,3 +314,28 @@ def test_an_impostor_with_the_owner_id_can_neither_move_nor_lower_the_arm(access
     assert writes[-1][2] == CFG.kp[RIGHT.motors[0]], "full stiffness"
     st = box.ping()
     assert st["state"] == "holding" and st["owner"] == "box"
+
+
+def test_disable_stops_the_frames_at_once_and_recovery_ramps_up(rig):
+    """The operator's soft E-stop over real UDP (protocol v2)."""
+    svc, robot, client, bb = rig
+    c = client()
+    c.engage()
+    time.sleep(0.1)
+    st = c.disable()
+    t0 = time.monotonic()
+    assert st["state"] == "idle" and st["latched"] == ["disabled"]
+    time.sleep(0.2)
+    assert [w for w in robot.snapshot() if w[0] > t0] == [], "no frame after the acknowledged disable"
+    with pytest.raises(GuardianRejected, match="disabled_latched"):
+        c.engage(timeout=1.0)
+    c.reset()
+    c.engage()
+    t1 = time.monotonic()
+    time.sleep(CFG.recover_ramp_s + 0.3)
+    kps = [w[2] for w in robot.snapshot() if w[0] > t1]
+    full = CFG.kp[RIGHT.motors[0]]
+    assert kps[0] < 0.05 * full and kps[-1] == full
+    assert all(b >= a - 1e-9 for a, b in zip(kps, kps[1:]))
+    svc.blackbox.wait()
+    assert list(bb.glob("blackbox_*disabled*.jsonl")), "blackbox dumped on disable"

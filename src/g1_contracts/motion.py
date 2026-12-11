@@ -30,8 +30,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ContextManager, Iterable, Optional, Protocol, Sequence, Tuple, Union
 
-CONTRACT_VERSION = "1.3"  # 1.1: wire format (g1_contracts.wire); 1.2: LeaseRequest.max_speed_rad_s;
-                          # 1.3: GoalRequest multi-point path, check, external / externals
+CONTRACT_VERSION = "1.4"  # 1.1: wire format (g1_contracts.wire); 1.2: LeaseRequest.max_speed_rad_s;
+                          # 1.3: GoalRequest multi-point path, check, external / externals;
+                          # 1.4: disable on estop.sock (soft E-stop), SafetyState.DISABLED
 
 
 class Resource(str, Enum):
@@ -72,6 +73,7 @@ class SafetyState(str, Enum):
     STALE_LOWSTATE = "stale_lowstate"
     LINK_LOST = "link_lost"
     RELEASED = "released"                  # not engaged
+    DISABLED = "disabled"                  # soft E-stop: frames stopped, joints limp, latched until reset
 
 
 def _joint_vector(values: Iterable[float], what: str) -> Tuple[float, ...]:
