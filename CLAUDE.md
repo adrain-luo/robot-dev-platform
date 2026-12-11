@@ -16,7 +16,8 @@ Design background: `docs/architecture-review.md` (Chinese, 2026-11-23; §十二 
    - **The operator's soft E-stop** (owner, 2026-12-11). This arm has no hardware E-stop, so an operator's E-stop may stop frames at once and disable every joint.
      - Recovery is only the operator's reset: stiffness ramps up from the measured position first.
      - It is implemented in the vision_arm_control_refactor task node (`E_STOP`; its `STOP` holds in place).
-     - Nothing in this repo does it yet. The guardian protocol has no immediate disable, and adding one bumps `PROTOCOL_VERSION`. The guardian's `estop` and the platform's 急停 hold.
+     - In this repo (PR #10): the guardian's `disable` (protocol v2; only the owner or the body itself may send it) and the motion core's `disable` on `estop.sock` (contract 1.4; any program on the Box). Both latch until a reset; the takeover after it ramps stiffness up over `recover_ramp_s` (3.0 s, in `g1d.json` and `robot.json` together). A backend that cannot disable falls back to the latched E-STOP hold.
+     - Only an operator sends it. The guardian's `estop`, the core's `estop` and the platform page's 急停 still hold.
 
    Everything automatic means *decelerate and hold*: cancel, errors, timeouts, a stale setpoint and link loss.
 2. **One writer per robot.** With `--backend guardian`, this process must not create a lowcmd or arm_sdk publisher (enforced in `tests/test_guardian_backend.py`). With `--motion-core ipc`, the web creates no commander and no command-topic monitor (`tests/test_web_ipc.py`); only the core process writes. Never add a second program that writes to the actuators.
