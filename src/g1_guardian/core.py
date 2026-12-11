@@ -6,13 +6,21 @@ to write (or ``None`` when the guardian is not driving the robot).
 
 States
 ------
-idle       not driving the robot, no frames (before engage, after release)
+idle       not driving the robot, no frames (before engage, after release,
+           after disable)
 holding    engaged, no valid setpoint: decelerate to a stop and hold there
 tracking   engaged, following the owner's latest valid setpoint
 estop      latched: hold; setpoints rejected until ``reset``
 fault      latched: hold; reasons link_lost / stale_lowstate / foreign_writer
 releasing  explicit release: stiffness (lowcmd) or weight (arm_sdk) ramps to
-           0, then frames stop -- the only way frames ever stop
+           0, then frames stop
+
+Frames stop in exactly two ways: the ramped release, and ``disable`` -- the
+operator's soft E-stop (owner's decision, 2026-12-11): frames stop on the
+next tick and every joint goes limp (the G1D arm and waist drop). Nothing
+automatic ever disables. ``disable`` latches ``disabled``: ``engage`` is
+refused until ``reset``, and the engage after it brings stiffness back from
+0 over ``recover_ramp_s`` at the measured pose instead of at once.
 
 Access
 ------
@@ -21,7 +29,9 @@ Every message from the network carries its source address. The config's
 each role may send; any other address is dropped. The owner is the client id
 *and* the address it engaged from: a message that only copies the owner's id
 from somewhere else neither commands the arm nor keeps the owner's link alive.
-``release`` is accepted from the owner, or from this computer (local).
+``release`` and ``disable`` are accepted from the owner, or from this
+computer (local); ``disable`` while already idle from any control source
+(there is nothing to stop, it only latches).
 
 Holding always means: keep writing frames at the last commanded position,
 reached by decelerating within the acceleration limit, never by stopping,
@@ -61,10 +71,10 @@ FOREIGN_WRITER_WINDOW_S = 1.0
 # An idle (absent) motor reads exactly 0; anything above this is a real joint.
 IDLE_MOTOR_TOLERANCE_RAD = 1e-4
 # What each source role (config ``access``) may send.
-ALL_COMMANDS = frozenset(("engage", "setpoint", "heartbeat", "estop", "reset", "release"))
+ALL_COMMANDS = frozenset(("engage", "setpoint", "heartbeat", "estop", "reset", "release", "disable"))
 ROLE_COMMANDS = {
     "local": ALL_COMMANDS,
-    "control": ALL_COMMANDS,  # release only as the owner, see _on_release
+    "control": ALL_COMMANDS,  # release and disable only as the owner, see _on_release / _on_disable
     "monitor": frozenset(("heartbeat", "estop")),
 }
 # An address outside the access lists is logged at most this often, and at
@@ -152,6 +162,8 @@ class GuardianCore:
         self.scale_goal = 0.0
         self.scale_rate = 0.0
         self.last_step: Optional[float] = None
+        # Set by disable: the next engage from idle ramps stiffness up over recover_ramp_s.
+        self.recover_ramp = False
         self.lowstate: Optional[LowStateView] = None
         self.last_meas: Optional[List[float]] = None
         self.mode_machine = 0
@@ -277,6 +289,8 @@ class GuardianCore:
             return self._on_setpoint(now, msg, client, source)
         if kind == "reset":
             return self._on_reset(now, msg)
+        if kind == "disable":
+            return self._on_disable(now, msg, client, source)
         return self._on_release(now, msg, client, source)
 
     def _on_estop(self, now: float, msg: Dict[str, Any]) -> Optional[str]:
@@ -318,6 +332,8 @@ class GuardianCore:
             return self._reject(now, msg, "releasing")
         if "estop" in self.latched:
             return self._reject(now, msg, "estop_latched")
+        if "disabled" in self.latched:
+            return self._reject(now, msg, "disabled_latched")
         if self.state in LIVE:
             if self._is_owner(client, source):
                 return None  # idempotent: the owner asks for the current epoch
@@ -347,8 +363,14 @@ class GuardianCore:
             self.hold_q = {m: float(self.last_meas[m]) for m in self.cfg.hold_at_engage}
             if self.cfg.channel == "arm_sdk" and self.cfg.engage_ramp_s > 0:
                 self.scale, self.scale_goal, self.scale_rate = 0.0, 1.0, 1.0 / self.cfg.engage_ramp_s
+            elif self.recover_ramp and self.cfg.recover_ramp_s > 0:
+                # After a soft E-stop: the joints hang limp where they fell; bring stiffness
+                # (and feedforward) back from 0 at the measured pose, never at once.
+                self.scale, self.scale_goal, self.scale_rate = 0.0, 1.0, 1.0 / self.cfg.recover_ramp_s
+                self._event(now, "recover_ramp_started")
             else:
                 self.scale, self.scale_goal, self.scale_rate = 1.0, 1.0, 0.0
+            self.recover_ramp = False
         # Taking over from a lost owner (link_lost / stale_lowstate) keeps the
         # current hold; only the latch is cleared and a new epoch issued.
         self._restore_stiffness()
@@ -473,6 +495,33 @@ class GuardianCore:
         self.scale_rate = math.inf if self.cfg.release_ramp_s <= 0 else 1.0 / self.cfg.release_ramp_s
         self.epoch += 1
         self._event(now, "release_started")
+        return None
+
+    def _on_disable(self, now: float, msg: Dict[str, Any], client: str, source: Optional[str]) -> Optional[str]:
+        """The operator's soft E-stop: no frame after this one, every joint limp at once.
+
+        Accepted in every state, E-STOP latched and releasing included, but only from the owner or
+        from this computer, like release. While already idle there is nothing to stop: any allowed
+        control source may then latch it (a second press must not fail)."""
+        if self.cfg.channel != "lowcmd":
+            # On arm_sdk stopping the stream hands the arm back to the robot's own controller:
+            # that is not a soft E-stop, and it was never decided for G1.
+            return self._reject(now, msg, f"not_supported:{self.cfg.channel}")
+        if (self.state != "idle" and source is not None and self.cfg.access.role(source) != "local"
+                and not self._is_owner(client, source)):
+            return self._reject(now, msg, "not_owner")
+        was = self.state
+        if "disabled" not in self.latched:
+            self.latched.append("disabled")
+        self.state = "idle"
+        self.owner = None
+        self.owner_source = None
+        self.target = None
+        self.q_cmd, self.v_cmd, self.tau_ff, self.kp_scale, self.kp_now = {}, {}, {}, {}, {}
+        self.scale, self.scale_goal, self.scale_rate = 0.0, 0.0, 0.0
+        self.recover_ramp = True
+        self.epoch += 1
+        self._event(now, f"disabled:{client} was={was}")
         return None
 
     # --------------------------------------------------------------------- step
@@ -602,6 +651,7 @@ class GuardianCore:
             "epoch": self.epoch,
             "owner": self.owner,
             "scale": round(self.scale, 4),
+            "recover_ramp": self.recover_ramp,
             "lowstate_age_ms": age,
             "setpoint_age_ms": sp_age,
             "foreign_writer_age_ms": fw_age,

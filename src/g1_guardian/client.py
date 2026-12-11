@@ -6,11 +6,12 @@
     client.status()["groups"]["right_arm"]["q_meas"]
     client.estop(); client.reset(); client.engage()
     client.release()                              # ramped, then frames stop
+    client.disable()                              # soft E-stop: frames stop at once
 
 A heartbeat thread keeps the link alive while engaged; if this process
 dies, the guardian holds and latches ``link_lost``.
 
-CLI:  python -m g1_guardian.client --host 192.168.123.164 status|engage|estop|reset|release|watch
+CLI:  python -m g1_guardian.client --host 192.168.123.164 status|engage|estop|reset|release|disable|watch
 """
 
 from __future__ import annotations
@@ -165,6 +166,16 @@ class GuardianClient:
         self.epoch = None
         return st
 
+    def disable(self, timeout: float = 1.0) -> Dict[str, Any]:
+        """Soft E-stop: the guardian stops sending frames at once, every joint goes limp.
+
+        Latches until ``reset``; the next ``engage`` brings stiffness back over the
+        guardian's recover ramp. Only the owner (or the body itself) may send it."""
+        st = self._command("disable", timeout)
+        self._heartbeat.clear()
+        self.epoch = None
+        return st
+
     def poke(self) -> None:
         """Ask for status updates without waiting for an answer (a plain heartbeat).
 
@@ -226,7 +237,7 @@ def main(argv: Optional[list] = None) -> int:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument("--client-id", default="operator-cli")
-    p.add_argument("command", choices=["status", "engage", "estop", "reset", "release", "watch"])
+    p.add_argument("command", choices=["status", "engage", "estop", "reset", "release", "disable", "watch"])
     args = p.parse_args(argv)
     c = GuardianClient(args.host, args.port, client_id=args.client_id)
     try:
@@ -241,7 +252,7 @@ def main(argv: Optional[list] = None) -> int:
                 c._send("heartbeat")
                 time.sleep(0.5)
         st = {"status": c.ping, "engage": lambda: c._command("engage", 5.0), "estop": c.estop,
-              "reset": c.reset, "release": c.release}[args.command]()
+              "reset": c.reset, "release": c.release, "disable": c.disable}[args.command]()
         print(json.dumps(st, ensure_ascii=False, indent=2))
         return 0
     except GuardianError as exc:

@@ -1,4 +1,4 @@
-"""Wire format: one JSON object per UDP datagram, protocol version 1.
+"""Wire format: one JSON object per UDP datagram, protocol version 2 (v1 + disable).
 
 Box -> guardian (every message carries "v", "type", "client", "seq"):
   engage     take control (or re-read the epoch); refused while E-STOP latched
@@ -7,6 +7,8 @@ Box -> guardian (every message carries "v", "type", "client", "seq"):
   estop      latch E-STOP: hold, reject setpoints until reset (any allowed source)
   reset      clear E-STOP / faults (local or control); owners must engage again
   release    ramp stiffness / weight to 0, then stop sending frames (the owner, or local)
+  disable    soft E-stop: stop sending frames at once, joints limp; latches until
+             reset, the next engage ramps stiffness up (the owner, or local; lowcmd only)
 
 Who may send what depends on the source address (config "access", see
 core.ROLE_COMMANDS); a datagram from any other address gets no answer.
@@ -26,7 +28,7 @@ from g1_guardian import PROTOCOL_VERSION
 
 MAX_DATAGRAM = 16384
 DEFAULT_PORT = 18090
-COMMAND_TYPES = ("engage", "setpoint", "heartbeat", "estop", "reset", "release")
+COMMAND_TYPES = ("engage", "setpoint", "heartbeat", "estop", "reset", "release", "disable")
 
 
 class ProtocolError(ValueError):

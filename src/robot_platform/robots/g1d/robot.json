@@ -40,7 +40,8 @@
     "release_motion_mode": true,
     "idle_motors": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     "lowstate_max_age_ms": 100,
-    "release_ramp_s": 3.0
+    "release_ramp_s": 3.0,
+    "recover_ramp_s": 3.0
   },
   "gains": {
     "kp": [

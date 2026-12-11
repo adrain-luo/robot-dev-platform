@@ -25,7 +25,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Optional, Protocol, Tuple
 
-from g1_guardian import __version__
+from g1_guardian import PROTOCOL_VERSION, __version__
 from g1_guardian.blackbox import Blackbox
 from g1_guardian.config import GuardianConfig, builtin_config_path, load_config
 from g1_guardian.core import ALL_COMMANDS, Frame, GuardianCore, LowStateView
@@ -221,7 +221,7 @@ class GuardianService:
             self._record(now)
         for t, what in self.core.events:
             self.log(f"[g1_guardian][event] {what}")
-            if what.startswith("latched:") or what in ("released", "reset"):
+            if what.startswith(("latched:", "disabled:")) or what in ("released", "reset"):
                 self.blackbox.dump(what, {"t": t, "robot": self.cfg.robot, "status": self.core.status(now)})
         self.core.events.clear()
         self._broadcast_status(now)
@@ -249,7 +249,8 @@ class GuardianService:
                     return
                 if self.core.state != "releasing":
                     self.log("[g1_guardian] shutdown requested while engaged: releasing with ramp first")
-                    self.core.handle({"v": 1, "type": "release", "client": "guardian-shutdown", "seq": 0}, self.clock())
+                    self.core.handle({"v": PROTOCOL_VERSION, "type": "release", "client": "guardian-shutdown", "seq": 0},
+                                     self.clock())
             self.tick()
             if max_ticks is not None and self.ticks >= max_ticks:
                 return

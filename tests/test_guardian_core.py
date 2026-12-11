@@ -6,6 +6,7 @@ import math
 
 import pytest
 
+from g1_guardian import PROTOCOL_VERSION
 from g1_guardian.config import AccessConfig, ConfigError, builtin_config_path, config_from_dict, load_config
 from g1_guardian.core import (
     ALL_COMMANDS,
@@ -45,7 +46,7 @@ class Rig:
 
     def msg(self, kind, client="box", **fields):
         self.seq += 1
-        m = {"v": 1, "type": kind, "client": client, "seq": self.seq}
+        m = {"v": PROTOCOL_VERSION, "type": kind, "client": client, "seq": self.seq}
         m.update(fields)
         return m
 
@@ -217,7 +218,7 @@ def test_setpoint_validation():
     m = r.msg("setpoint", epoch=r.core.epoch, valid_for_ms=100, groups={"right_arm": {"q": base}})
     assert r.core.handle(m, r.t) is None
     assert r.core.handle(dict(m), r.t) == "old_seq"
-    assert r.core.handle({"v": 2, "type": "estop", "client": "x", "seq": 1}, r.t) == "bad_version"
+    assert r.core.handle({"v": PROTOCOL_VERSION + 1, "type": "estop", "client": "x", "seq": 1}, r.t) == "bad_version"
 
 
 def test_target_outside_limits_is_clamped_and_feedforward_capped():
@@ -561,3 +562,185 @@ def test_reset_from_control_or_local_even_when_not_the_owner():
     r.send("estop", client="web", source=BOX)
     assert r.send("reset", client="cli", source=LOCAL) is None
     assert r.core.latched == []
+
+
+# ------------------------------------------------- disable: the operator's soft E-stop (protocol v2)
+def _held_frames(r, n, alive_source=None):
+    return [r.tick(alive_source=alive_source) for _ in range(n)]
+
+
+def test_protocol_is_v2_and_a_v1_message_is_refused():
+    assert PROTOCOL_VERSION == 2
+    assert "disable" in COMMAND_TYPES
+    r = Rig()
+    r.tick(1, client_alive=None)
+    m = r.msg("engage")
+    m["v"] = 1
+    assert r.core.handle(m, r.t) == "bad_version"
+    assert r.core.state == "idle"
+
+
+def test_disable_stops_frames_on_the_next_tick_and_latches():
+    r = Rig()
+    r.engage()
+    assert r.setpoint([0.4] + REST7[1:]) is None
+    r.tick(20)
+    assert r.frames[-1] is not None
+    assert r.send("disable") is None
+    assert r.core.state == "idle" and r.core.latched == ["disabled"] and r.core.owner is None
+    assert all(f is None for f in _held_frames(r, 50)), "no frame after disable, not even a ramp"
+    assert r.send("engage") == "disabled_latched"
+    assert r.send("setpoint", epoch=r.core.epoch, valid_for_ms=100, groups={"right_arm": {"q": REST7}}) == "not_owner"
+    assert r.core.status(r.t)["latched"] == ["disabled"] and r.core.status(r.t)["recover_ramp"] is True
+
+
+def test_reset_then_engage_ramps_stiffness_up_where_the_arm_fell():
+    r = Rig()
+    r.engage()
+    r.tick(5)
+    assert r.send("disable") is None
+    r.tick(3)
+    for m in RIGHT.motors:  # the limp arm dropped meanwhile
+        r.q[m] -= 0.3
+    r.q[12] += 0.05
+    r.q[13] -= 0.02
+    fallen = {m: r.q[m] for m in RIGHT.motors + (12, 13)}
+    assert r.send("reset") is None and r.core.latched == [] and r.core.state == "idle"
+    r.engage()
+    assert r.core.scale == 0.0 and r.core.recover_ramp is False
+    frames = _held_frames(r, int(G1D.recover_ramp_s / DT) + 5)
+    full = G1D.kp[RIGHT.motors[0]]
+    kps = [f.kp[RIGHT.motors[0]] for f in frames]
+    assert kps[0] == pytest.approx(full * DT / G1D.recover_ramp_s)
+    assert all(b >= a - 1e-9 for a, b in zip(kps, kps[1:]))
+    assert kps[-1] == full
+    assert next(i for i, k in enumerate(kps) if k == full) == pytest.approx(G1D.recover_ramp_s / DT, abs=2)
+    for f in frames:
+        assert {m: f.q[m] for m in fallen} == pytest.approx(fallen), "held where it fell, no jump"
+    mid = frames[int(0.5 * G1D.recover_ramp_s / DT)]
+    for m in (RIGHT.motors[3], 12, 13):
+        assert mid.kp[m] == pytest.approx(0.5 * G1D.kp[m], rel=0.02), f"motor {m} ramps too"
+
+
+def test_a_plain_engage_after_release_still_takes_full_stiffness_at_once():
+    r = Rig()
+    r.engage()
+    r.send("release")
+    for _ in range(int(G1D.release_ramp_s / DT) + 5):
+        if r.tick() is None:
+            break
+    assert r.core.state == "idle" and r.core.latched == []
+    r.engage()
+    assert r.tick().kp[RIGHT.motors[0]] == G1D.kp[RIGHT.motors[0]]
+
+
+@pytest.mark.parametrize("how", ["holding", "tracking", "estop", "releasing", "fault"])
+def test_disable_stops_at_once_from_every_engaged_state(how):
+    r = access_rig()
+    r.engage("box", source=BOX)
+    r.tick(3, alive_source=BOX)
+    if how == "tracking":
+        assert r.setpoint([0.4] + REST7[1:], source=BOX) is None
+        r.tick(2, alive_source=BOX)
+    elif how == "estop":
+        assert r.send("estop", client="web", source=BOX2) is None
+    elif how == "releasing":
+        assert r.send("release", client="box", source=BOX) is None
+        r.tick(10, alive_source=BOX)
+    elif how == "fault":
+        r.tick(int(0.6 / DT), client_alive=None)  # link lost: the owner is still the owner
+    assert r.core.state == how and r.frames[-1] is not None
+    assert r.send("disable", client="box", source=BOX) is None
+    assert r.tick(alive_source=BOX) is None and r.core.state == "idle"
+
+
+def test_disable_only_from_the_owner_or_this_computer():
+    r = access_rig()
+    r.engage("box", source=BOX)
+    r.tick(3, alive_source=BOX)
+    assert r.send("disable", client="other", source=BOX) == "not_owner"
+    assert r.send("disable", client="box", source=BOX2) == "not_owner", "the owner's id from another address"
+    assert r.send("disable", client="web", source=MON) == "not_allowed:monitor"
+    assert r.send("disable", client="box", source=STRANGER) == "source_not_allowed"
+    assert r.tick(alive_source=BOX) is not None and r.core.state == "holding"
+    assert r.send("disable", client="cli", source=BODY) is None, "the operator's CLI on the body"
+    assert r.tick(alive_source=BOX) is None
+
+
+def test_a_second_disable_while_idle_is_accepted_and_keeps_one_latch():
+    r = access_rig()
+    r.engage("box", source=BOX)
+    r.tick(2, alive_source=BOX)
+    assert r.send("disable", client="box", source=BOX) is None
+    assert r.send("disable", client="box", source=BOX) is None
+    assert r.send("disable", client="page", source=BOX2) is None, "idle: nothing to stop, it only latches"
+    assert r.send("disable", client="web", source=MON) == "not_allowed:monitor"
+    assert r.core.latched == ["disabled"]
+
+
+def test_disable_with_estop_latched_needs_one_reset_for_both():
+    r = Rig()
+    r.engage()
+    r.tick(2)
+    r.send("estop", client="web")
+    assert r.send("disable") is None
+    assert r.core.latched == ["estop", "disabled"] and r.tick() is None
+    assert r.send("estop", client="web") is None and r.core.state == "idle" and r.tick() is None
+    assert r.send("engage") == "estop_latched"
+    assert r.send("reset", client="web") is None and r.core.latched == []
+    assert r.send("engage") is None and r.core.scale == 0.0
+
+
+def _recovering(r):
+    r.engage()
+    r.tick(2)
+    r.send("disable")
+    r.tick(2)
+    r.send("reset")
+    r.engage()
+
+
+def test_estop_during_the_recover_ramp_holds_and_the_ramp_still_completes():
+    r = Rig()
+    _recovering(r)
+    r.tick(int(1.0 / DT))
+    assert 0.25 < r.core.scale < 0.4
+    assert r.send("estop", client="web") is None
+    r.tick(int(G1D.recover_ramp_s / DT))
+    assert r.core.state == "estop" and r.core.scale == 1.0
+    assert r.frames[-1].kp[RIGHT.motors[0]] == G1D.kp[RIGHT.motors[0]]
+
+
+def test_disable_during_the_recover_ramp_stops_again_and_the_next_recovery_ramps_again():
+    r = Rig()
+    _recovering(r)
+    r.tick(int(1.0 / DT))
+    assert r.send("disable") is None
+    assert r.tick() is None
+    r.send("reset")
+    r.engage()
+    assert r.tick().kp[RIGHT.motors[0]] < 0.01 * G1D.kp[RIGHT.motors[0]]
+
+
+def test_disable_is_refused_on_arm_sdk():
+    d = json.load(open(builtin_config_path("g1"), encoding="utf-8"))
+    r = Rig(config_from_dict(d))
+    assert r.send("disable") == "not_supported:arm_sdk"
+    assert r.core.latched == []
+
+
+def test_recover_ramp_is_the_owners_3_s_in_the_guardian_and_in_the_platform_profile():
+    """Owner, 2026-12-11: after a soft E-stop stiffness comes back over 3 s. Guardian config and
+    platform profile change together."""
+    assert G1D.recover_ramp_s == 3.0
+    from pathlib import Path
+    prof = json.loads((Path(__file__).resolve().parents[1] / "src" / "robot_platform" / "robots" / "g1d"
+                       / "robot.json").read_text(encoding="utf-8"))
+    assert prof["control"]["recover_ramp_s"] == G1D.recover_ramp_s
+
+
+def test_negative_recover_ramp_is_refused():
+    d = json.load(open(builtin_config_path("g1d"), encoding="utf-8"))
+    d["timing"]["recover_ramp_s"] = -1.0
+    with pytest.raises(ConfigError):
+        config_from_dict(d)
