@@ -11,7 +11,14 @@ Design background: `docs/architecture-review.md` (Chinese, 2026-11-23; §十二 
 
 ## Safety invariants: check every change against these
 
-1. **G1D drops its arm when `rt/lowcmd` stops.** Never add a code path that stops sending frames while engaged. The only exception is an explicit release that ramps stiffness to 0 first (`LowCmdReleaseRamp`, `GuardianCore` state `releasing`). E-STOP, cancel, errors, a stale setpoint and link loss all mean *decelerate and hold*.
+1. **G1D drops its arm when `rt/lowcmd` stops.** Never add a code path that stops sending frames while engaged. There are two exceptions:
+   - **Ramped release:** an explicit release that ramps stiffness to 0 first (`LowCmdReleaseRamp`, `GuardianCore` state `releasing`).
+   - **The operator's soft E-stop** (owner, 2026-12-11). This arm has no hardware E-stop, so an operator's E-stop may stop frames at once and disable every joint.
+     - Recovery is only the operator's reset: stiffness ramps up from the measured position first.
+     - It is implemented in the vision_arm_control_refactor task node (`E_STOP`; its `STOP` holds in place).
+     - Nothing in this repo does it yet. The guardian protocol has no immediate disable, and adding one bumps `PROTOCOL_VERSION`. The guardian's `estop` and the platform's 急停 hold.
+
+   Everything automatic means *decelerate and hold*: cancel, errors, timeouts, a stale setpoint and link loss.
 2. **One writer per robot.** With `--backend guardian`, this process must not create a lowcmd or arm_sdk publisher (enforced in `tests/test_guardian_backend.py`). With `--motion-core ipc`, the web creates no commander and no command-topic monitor (`tests/test_web_ipc.py`); only the core process writes. Never add a second program that writes to the actuators.
 3. **Any hold restores full stiffness.** `kp_scale` can only lower stiffness (≤ 1), applies only while its setpoint is valid, and changes are ramped. `kp_scale = 0` (teach) makes the commanded position follow the measured one.
 4. **Guardian config ↔ platform profile.** `src/g1_guardian/configs/<robot>.json` must match `robots/<robot>/robot.json` in gains (waist motors use `waist.lock_kp/lock_kd`), arm motor groups, waist lock motors, `tau_ff_limit` and `idle_motors`. `test_guardian_config_matches_the_platform_profile` checks this. Change both files together.
