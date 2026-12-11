@@ -76,6 +76,7 @@ def engage_refusal_text(reason: str, where: str) -> str:
     kind, _, detail = str(reason).partition(":")
     texts = {
         "estop_latched": "守护层急停已锁定：确认现场安全后先复位守护层，再接管",
+        "disabled_latched": "守护层软急停已锁定（全部关节失能）：确认现场安全后先复位守护层，再接管",
         "owned_by_other": "守护层正被别的程序控制：等它释放，或它失联后再接管",
         "no_lowstate": "守护层收不到 lowstate（本体 DDS 有问题），不接管",
         "foreign_writer": "守护层发现 rt/lowcmd 上有别的程序在发令，不接管：先停掉它",
@@ -95,6 +96,8 @@ def lost_text(st: Dict[str, Any], client_id: str, epoch: int) -> Optional[str]:
     st_epoch = st.get("epoch")
     if isinstance(st_epoch, int) and st_epoch < epoch:
         return None  # 比接管应答还旧的状态报文（乱序），不算
+    if "disabled" in latched:
+        return "守护层已软急停（立即停发，全部关节失能）：确认安全后复位，再重新接管"
     if state == "estop":
         return "守护层已急停（锁存，手臂原地保持）：确认安全后复位，再重新接管"
     if state == "fault":
@@ -254,6 +257,36 @@ class GuardianCommander(Commander):
             raise PermissionErrorMotion(f"守护层没确认释放（{exc}）：它会原地保持手臂") from None
         self._release_until = self._clock() + self._settings.release_s + 2.0
 
+    def disable(self) -> None:
+        """软急停：请守护层立即停发、全部关节失能（锁存 disabled，复位后下次接管刚度渐升）。
+
+        守护层只收拥有者（本程序接管着时）或本体本机发的；没接管时守护层已经不发帧，再发只是锁存。
+        守护层没确认就抛出：它可能还在保持手臂（ArmLoop 改成锁存保持）。"""
+        from g1_guardian.client import GuardianError, GuardianRejected
+
+        with self._lock:
+            self._epoch = None
+            self._pending = None
+            self._release_until = None
+        try:
+            self._client.disable(timeout=ESTOP_ACK_TIMEOUT_S)
+        except GuardianRejected as exc:
+            raise PermissionErrorMotion(f"守护层拒绝软急停（{exc.reason}）：它还在按原来的状态保持手臂") from None
+        except GuardianError as exc:
+            raise PermissionErrorMotion(
+                f"守护层 {self._settings.address} 没确认软急停（{exc}）：手臂可能还被守护层保持着") from None
+
+    @staticmethod
+    def _recovering(st: Optional[Dict[str, Any]]) -> Optional[float]:
+        """守护层在软急停复位的刚度渐升中 → 当前比例；否则 None。"""
+        if not st or st.get("channel") != "lowcmd" or st.get("state") not in LIVE:
+            return None
+        try:
+            scale = float(st.get("scale", 1.0))
+        except (TypeError, ValueError):
+            return None
+        return scale if scale < 1.0 else None
+
     def busy(self) -> bool:
         until = self._release_until
         if until is None:
@@ -267,7 +300,10 @@ class GuardianCommander(Commander):
     def ready(self) -> bool:
         with self._lock:
             epoch = self._epoch
-        return epoch is not None and self._problem(epoch) is None
+        if epoch is None or self._problem(epoch) is not None:
+            return False
+        # 软急停复位：守护层刚度还在渐升，先原地保持，不接新目标
+        return self._recovering(self._client.latest_status()) is None
 
     def phase(self) -> str:
         if self.busy():
@@ -276,7 +312,11 @@ class GuardianCommander(Commander):
             epoch = self._epoch
         if epoch is None:
             return ""
-        return self._problem(epoch) or ""
+        problem = self._problem(epoch)
+        if problem:
+            return problem
+        scale = self._recovering(self._client.latest_status())
+        return "" if scale is None else f"守护层软急停复位：刚度渐升 · 比例 {scale:.2f}"
 
     # ------------------------------------------------------------ 守护层操作
     def reset(self) -> None:

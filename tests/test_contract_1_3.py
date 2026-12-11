@@ -33,7 +33,7 @@ class RecordingGuard:
 # ---------------------------------------------------------------- 契约本身
 
 def test_version_and_new_fields_validate():
-    assert CONTRACT_VERSION == "1.3"
+    assert CONTRACT_VERSION in ("1.3", "1.4")  # 1.4 only adds disable
     base = dict(lease_id="l", epoch=1, seq=1, resource=Resource.RIGHT_ARM, path=[[0.0] * 7, [0.1] * 7])
     req = GoalRequest(**base, check=False, externals=[True, "touch"])
     assert req.check is False and req.externals == (True, "touch")

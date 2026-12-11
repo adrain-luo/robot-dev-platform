@@ -32,13 +32,14 @@ from robot_platform.hw.backends.guardian import (
 from robot_platform.hw.backends.mock import MockBackend
 
 RELEASE_S = 0.5
+RECOVER_S = 0.5
 MAX_GAP_S = 0.040  # 守护层 200 Hz；CI 机器上留余量
 MAX_GAP_ESTOP_S = 0.100  # 跨守护层锁存（含黑匣子落盘）时；见用到它的测试
 
 
 def _cfg(name="g1d", **timing):
     d = json.loads(builtin_config_path(name).read_text())
-    d["timing"].update({"release_ramp_s": RELEASE_S, **timing})
+    d["timing"].update({"release_ramp_s": RELEASE_S, "recover_ramp_s": RECOVER_S, **timing})
     return config_from_dict(d)
 
 
@@ -513,6 +514,11 @@ class FakeClient:
         if self.release_error:
             raise self.release_error
 
+    def disable(self, timeout=1.0):
+        self.disabled = getattr(self, "disabled", 0) + 1
+        if getattr(self, "disable_error", None):
+            raise self.disable_error
+
     def stop_heartbeat(self):
         self.heartbeat = False
 
@@ -723,3 +729,78 @@ def test_guardian_config_matches_the_platform_profile(robot):
     # 直写后端的 lowstate 过期上限和守护层的一致（负责人定的 100 ms）
     from robot_platform.hw.backends.base import profile_lowstate_max_age_s
     assert profile_lowstate_max_age_s(profile) == cfg.lowstate_stale_s == 0.1
+
+
+# ------------------------------------------------- 软急停（disable，负责人 2026-12-11）
+def test_core_disable_stops_the_guardian_at_once_and_recovery_ramps_up(g):
+    """运控核心软急停 → 守护层立即停发；复位两步（核心、守护层）后接管，刚度渐升、原地不动。"""
+    from g1_contracts.motion import LeaseRevoked, Resource, SafetyState
+    from robot_platform.control.motion_core import MotionCore
+
+    core = MotionCore(g.loop, external_estop=g.backend.estop_guardian)
+    core.engage()
+    lease = core.lease([Resource.RIGHT_ARM], "task:test")
+    tgt = _meas(g, g.right)
+    tgt[3] += 0.5
+    lease.move_to(tgt.tolist())
+    time.sleep(0.2)
+    core.disable("操作员软急停")
+    t0 = time.monotonic()
+    assert _gstate(g) == "idle" and g.svc.core.latched == ["disabled"], "返回时守护层已经停发"
+    assert lease.cancelled.is_set() and core.safety() == SafetyState.DISABLED
+    time.sleep(0.2)
+    assert g.plant.since(t0 + 0.02) == [], "守护层不再发帧"
+    with pytest.raises(LeaseRevoked):
+        lease.move_to(tgt.tolist())
+    held = _meas(g, g.right)
+
+    core.reset_estop()
+    with pytest.raises(PermissionErrorMotion, match="软急停"):
+        core.engage()  # 守护层还锁着 disabled
+    g.backend.reset_guardian()
+    core.engage()
+    t1 = time.monotonic()
+    assert not g.loop.status()["ready"] and "渐升" in g.loop.status()["transition"]
+    wait_until(lambda: g.loop.status()["ready"], RECOVER_S + 1.0, "刚度渐升完")
+    kps = [f[2][g.right[0]] for f in g.plant.since(t1)]
+    kp0 = g.profile.kp[g.right[0]]
+    assert kps[0] < 0.2 * kp0 and kps[-1] == kp0
+    assert all(b >= a - 1e-9 for a, b in zip(kps, kps[1:]))
+    assert np.max(np.abs(_meas(g, g.right) - held)) < 5e-3, "渐升期间原地不动"
+    with core.lease([Resource.RIGHT_ARM], "task:after") as l2:
+        l2.move_to(held.tolist())
+
+
+def test_commander_disable_forgets_the_epoch_and_reports_failures():
+    from g1_guardian.client import GuardianUnavailable
+
+    profile = active()
+    c, client = _commander(_status(profile))
+    c.prepare()
+    c.activate()
+    c.disable()
+    assert client.disabled == 1
+    c.write(*_frame(profile))
+    assert client.sent == [], "没有接管就不发设定"
+    client.disable_error = GuardianUnavailable("no answer")
+    with pytest.raises(PermissionErrorMotion, match="没确认软急停"):
+        c.disable()
+
+
+def test_commander_is_not_ready_while_the_guardian_ramps_stiffness_up():
+    profile = active()
+    st = _status(profile, scale=0.4)
+    c, client = _commander(st)
+    c.prepare()
+    c.activate()
+    assert not c.ready() and "渐升" in c.phase()
+    c.write(*_frame(profile))
+    assert len(client.sent) == 1, "渐升中照发保持设定"
+    st["scale"] = 1.0
+    assert c.ready() and c.phase() == ""
+
+
+def test_disabled_texts():
+    base = dict(state="idle", latched=["disabled"], epoch=6, owner=None)
+    assert "软急停" in lost_text(base, "robot-platform", 5)
+    assert "软急停" in engage_refusal_text("disabled_latched", "x")

@@ -222,6 +222,15 @@ class CoreConnection:
     # ------------------------------------------------------------ E-STOP
     def estop(self, reason: str = "") -> None:
         """Latch E-STOP through estop.sock (never queued behind task traffic). Raises if not confirmed."""
+        self._estop_socket_call("estop", reason)
+
+    def disable(self, reason: str = "") -> None:
+        """Soft E-stop through estop.sock: the core stops sending frames at once and every joint goes
+        limp (G1D: the arm and waist drop). Latched until reset_estop; the next engage ramps the
+        stiffness up. Any program on this computer may send it. Raises if not confirmed."""
+        self._estop_socket_call("disable", reason)
+
+    def _estop_socket_call(self, kind: str, reason: str) -> None:
         with self._estop_lock:
             for attempt in (1, 2):  # a kept-open socket may have died with an old core: retry once on a fresh one
                 sock = self._estop_sock
@@ -233,7 +242,7 @@ class CoreConnection:
                         sock.connect(os.path.join(self.directory, ESTOP_SOCKET))
                         self._estop_sock = sock
                     seq = next(self._seq)
-                    sock.send(wire.encode(wire.message("estop", seq, client=self.client, reason=str(reason))))
+                    sock.send(wire.encode(wire.message(kind, seq, client=self.client, reason=str(reason))))
                     while True:
                         data = sock.recv(wire.MAX_MESSAGE_BYTES + 1)
                         if not data:
@@ -245,7 +254,8 @@ class CoreConnection:
                     self._drop_estop_socket()
                     if attempt == 1 and not fresh:
                         continue
-                    raise CoreUnavailable(f"E-STOP not confirmed by the motion core: {exc}") from None
+                    what = "soft E-STOP (disable)" if kind == "disable" else "E-STOP"
+                    raise CoreUnavailable(f"{what} not confirmed by the motion core: {exc}") from None
                 if not reply.get("ok"):
                     raise_for_error(reply.get("error") or {})
                 return

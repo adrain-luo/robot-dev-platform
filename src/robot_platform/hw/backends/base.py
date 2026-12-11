@@ -126,6 +126,13 @@ class Commander(ABC):
     def release(self) -> None:
         """释放。需要平滑交还控制权的后端在这里开始过渡，过渡期间 busy() 为真、ArmLoop 继续发帧。"""
 
+    def disable(self) -> None:
+        """软急停（负责人 2026-12-11）：立即停发、全部关节失能，下一次 prepare() 刚度从 0 渐升。
+
+        ArmLoop 在发帧锁里调用，返回后 ArmLoop 不再调 write()。没有软急停的后端抛
+        PermissionErrorMotion，ArmLoop 就改成锁存保持（帧照发）。"""
+        raise PermissionErrorMotion(f"{type(self).__name__} 没有软急停（失能）")
+
     def busy(self) -> bool:
         """接管或释放过渡中，需要继续发帧。"""
         return False

@@ -112,8 +112,8 @@ def test_g1d_profile_sets_release_ramp():
 class RampRecorder(Commander):
     """用真实的 LowCmdReleaseRamp 驱动 busy/ready，记录每帧 kp。"""
 
-    def __init__(self, release_s):
-        self.ramp = LowCmdReleaseRamp(release_s)
+    def __init__(self, release_s, recover_s=0.4):
+        self.ramp = LowCmdReleaseRamp(release_s, recover_s=recover_s)
         self.frames = []
         self.lock = threading.Lock()
 
@@ -121,13 +121,18 @@ class RampRecorder(Commander):
         self.ramp.start()
 
     def write(self, q, kp, kd, tau, *, mode_machine=None):
-        if self.ramp.busy():
-            kp, tau = scale_frame(kp, tau, self.ramp.step())
+        assert not self.ramp.disabled(), "软急停后不该再有 write()"
+        scale = self.ramp.step()
+        if scale < 1.0:
+            kp, tau = scale_frame(kp, tau, scale)
         with self.lock:
-            self.frames.append((list(kp), list(kd)))
+            self.frames.append((list(kp), list(kd), list(q)))
 
     def release(self):
         self.ramp.release()
+
+    def disable(self):
+        self.ramp.disable()
 
     def busy(self):
         return self.ramp.busy()
@@ -184,3 +189,178 @@ def test_g1d_release_keeps_sending_while_stiffness_ramps_down(g1d_loop):
     n = rec.count()
     time.sleep(0.1)
     assert rec.count() == n, "过渡结束后停发"
+
+
+# ------------------------------------------------- 软急停（disable，负责人 2026-12-11）
+def test_disable_drops_the_scale_at_once_and_only_the_next_start_ramps_up():
+    clock = FakeClock()
+    r = LowCmdReleaseRamp(release_s=3.0, clock=clock, recover_s=2.0)
+    r.start()
+    assert r.step() == 1.0
+    r.disable()
+    assert r.disabled() and not r.ready() and not r.busy() and r.step() == 0.0
+    r.start()
+    assert r.state == "recovering" and not r.ready() and not r.busy()
+    seen = []
+    for k in range(21):
+        clock.t = 100.0 + 0.1 * k
+        seen.append(r.step())
+    assert seen[0] == 0.0 and seen[5] == pytest.approx(0.25) and seen[10] == pytest.approx(0.5)
+    assert all(b >= a for a, b in zip(seen, seen[1:])), "线性升，不回落"
+    assert seen[-1] == 1.0 and r.state == "active" and r.ready()
+
+
+def test_disable_interrupts_a_release_and_a_recovery():
+    clock = FakeClock()
+    r = LowCmdReleaseRamp(release_s=3.0, clock=clock, recover_s=2.0)
+    r.start()
+    r.release()
+    clock.t += 1.0
+    assert 0.0 < r.step() < 1.0
+    r.disable()
+    assert r.step() == 0.0 and not r.busy(), "释放过渡中软急停：立即停，不等降完"
+    r.start()
+    clock.t += 1.0
+    assert r.step() == pytest.approx(0.5)
+    r.disable()
+    assert r.step() == 0.0 and r.disabled()
+
+
+def test_a_start_after_a_plain_release_is_full_stiffness_at_once():
+    clock = FakeClock()
+    r = LowCmdReleaseRamp(release_s=1.0, clock=clock, recover_s=2.0)
+    r.start()
+    r.release()
+    clock.t += 1.5
+    assert r.step() == 0.0 and r.state == "idle"
+    r.start()
+    assert r.state == "active" and r.step() == 1.0
+
+
+def test_commander_refuses_to_write_while_disabled_and_scales_up_after():
+    clock = FakeClock()
+    ramp = LowCmdReleaseRamp(release_s=2.0, clock=clock, recover_s=2.0)
+    c = _bare_commander(ramp)
+    q, kp, kd, tau = [0.1, 0.2, 0.3, 0.4], [60.0, 60.0, 40.0, 40.0], [1.0, 1.0, 2.0, 2.0], [0.0, 0.0, 3.0, -3.0]
+    ramp.start()
+    c.write(q, kp, kd, tau)
+    c.disable()
+    with pytest.raises(PermissionErrorMotion, match="软急停"):
+        c.write(q, kp, kd, tau)
+    assert len(c.sent) == 1 and "软急停" in c.phase()
+    ramp.start()  # prepare() 的后半段（_prepare_takeover 要 DDS，这里跳过）
+    clock.t += 1.0
+    c.write(q, kp, kd, tau)
+    assert [m[1] for m in c.sent[-1]] == pytest.approx([30.0, 30.0, 20.0, 20.0])
+    assert [m[3] for m in c.sent[-1]] == pytest.approx([0.0, 0.0, 1.5, -1.5])
+    assert [m[2] for m in c.sent[-1]] == kd and [m[0] for m in c.sent[-1]] == q
+    assert not c.ready() and "渐升" in c.phase()
+    clock.t += 1.0
+    c.write(q, kp, kd, tau)
+    assert [m[1] for m in c.sent[-1]] == kp and c.ready() and c.phase() == ""
+
+
+def test_g1d_profile_sets_the_owners_recover_ramp():
+    from robot_platform.hw.backends.unitree_lowcmd import DEFAULT_RECOVER_RAMP_S
+
+    p = load_profile("g1d")
+    assert DEFAULT_RECOVER_RAMP_S == 3.0
+    assert float(p.control.options["recover_ramp_s"]) == 3.0
+
+
+def test_g1d_disable_stops_frames_at_once_and_recovery_ramps_up_in_place(g1d_loop):
+    p, rec, loop = g1d_loop
+    arm = p.arms["right"]
+    loop.engage()
+    time.sleep(0.05)
+    loop.disable("软急停（测试）")
+    n = rec.count()
+    time.sleep(0.15)
+    assert rec.count() == n, "返回后一帧都不再发"
+    st = loop.status()
+    assert st["engaged"] is False and st["disabled"] and st["inhibited"]
+    with pytest.raises(PermissionErrorMotion, match="先复位急停"):
+        loop.engage()
+    loop.clear_inhibit()
+    loop.engage()
+    t0 = time.monotonic()
+    assert not loop.status()["ready"]
+    with pytest.raises(PermissionErrorMotion):
+        loop.set_target(list(loop.command_snapshot()["right"]), arm="right")  # 渐升中不接新目标
+    while not loop.status()["ready"]:
+        assert time.monotonic() - t0 < 2.0, "刚度渐升没有结束"
+        time.sleep(0.01)
+    time.sleep(0.03)
+    with rec.lock:
+        after = rec.frames[n:]
+    m = arm.motor_indices[0]
+    kps = [f[0][m] for f in after]
+    full = p.kp[m]
+    assert kps[0] < 0.2 * full and kps[-1] == full
+    assert all(b >= a - 1e-9 for a, b in zip(kps, kps[1:])), "刚度单调升"
+    assert len([k for k in kps if k < full]) >= 25, "升了约 0.4 s（100 Hz），不是一步到位"
+    q_first = [after[0][2][i] for i in arm.motor_indices]
+    for f in after:
+        assert [f[2][i] for i in arm.motor_indices] == pytest.approx(q_first), "渐升期间原地保持"
+
+
+def test_g1d_disable_never_lets_a_frame_out_after_it_returns(g1d_loop):
+    """发帧线程和软急停交错：disable() 返回之后不能再有帧（发帧锁里再查一次 engaged）。"""
+    p, rec, loop = g1d_loop
+    rec.ramp.recover_s = 0.0
+    for _ in range(15):
+        loop.clear_inhibit()
+        loop.engage()
+        time.sleep(0.013)
+        loop.disable("交错测试")
+        n = rec.count()
+        time.sleep(0.03)
+        assert rec.count() == n
+
+
+class _NoDisable(RampRecorder):
+    def disable(self):
+        raise PermissionErrorMotion("这个后端没有软急停")
+
+
+def test_a_commander_without_disable_falls_back_to_a_latched_hold():
+    prev = active()
+    p = activate(load_profile("g1d"))
+    backend = MockBackend(p)
+    rec = _NoDisable(release_s=0.4)
+    kin = RobotKinematics(p.urdf, p.base_link, list(p.arms))
+    loop = ArmLoop(reader=backend.state(), commander=rec, kin=kin, urdf_path=p.urdf, base_link=p.base_link)
+    try:
+        loop.engage()
+        time.sleep(0.05)
+        with pytest.raises(PermissionErrorMotion, match="没有软急停"):
+            loop.disable("软急停")
+        n = rec.count()
+        time.sleep(0.1)
+        st = loop.status()
+        assert rec.count() > n + 3, "没能失能：照常发帧保持"
+        assert st["engaged"] and not st["disabled"] and st["inhibited"] == "软急停"
+    finally:
+        loop.shutdown(timeout_s=2)
+        backend.close()
+        activate(prev)
+
+
+def test_waist_speed_cap_slows_only_that_move(g1d_loop):
+    p, rec, loop = g1d_loop
+    loop.set_max_speed(1.0)
+    loop.engage()
+    time.sleep(0.05)
+    start = loop.status()["waist_hold_rad"][12]
+    loop.set_waist(yaw_rad=start + 0.2, max_speed=0.5)
+    assert loop.status()["waist_speed_cap_rad_s"] == 0.5
+    t0 = time.monotonic()
+    while abs(loop.status()["waist_hold_rad"][12] - (start + 0.2)) > 1e-9:
+        assert time.monotonic() - t0 < 2.0
+        time.sleep(0.005)
+    elapsed = time.monotonic() - t0
+    assert elapsed >= 0.2 / 0.5 * 0.85, f"腰 0.2 rad 用了 {elapsed:.2f} s：快于 0.5 rad/s"
+    loop.hold_waist()
+    assert loop.status()["waist_speed_cap_rad_s"] is None
+    with pytest.raises(ValueError):
+        loop.set_waist(yaw_rad=0.0, max_speed=0.0)

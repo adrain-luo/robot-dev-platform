@@ -38,7 +38,7 @@ def test_every_type_round_trips_through_json(obj):
 
 def test_envelope_round_trip_and_version():
     msg = wire.message("goal", 7, request=wire.to_wire(SAMPLES[6]))
-    assert msg["v"] == CONTRACT_VERSION == "1.3"
+    assert msg["v"] == CONTRACT_VERSION == "1.4"
     back = wire.decode(wire.encode(msg), wire.CLIENT_TYPES)
     assert back == msg
     assert wire.from_wire(GoalRequest, back["request"]) == SAMPLES[6]

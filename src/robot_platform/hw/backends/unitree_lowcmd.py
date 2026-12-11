@@ -5,6 +5,10 @@
 G1D 上 rt/lowcmd 一断流，手臂（和腰）就失能掉落，所以「释放」不能直接停发：
 先在 release_ramp_s 秒内把刚度 kp 和前馈 τ 平滑降到 0（阻尼 kd 不变），让手臂慢慢落下，
 降完才停发。过渡期间 busy() 为真，ArmLoop 继续发帧、拒绝新目标。
+
+例外是操作员的软急停 disable()（负责人 2026-12-11）：立即停发，全部关节失能。之后的下一次
+接管（prepare）在实测角把刚度和前馈按 recover_ramp_s（3 s）从 0 线性升回；升完之前 ready()
+为假，ArmLoop 只保持、不接新目标。
 """
 
 from __future__ import annotations
@@ -15,13 +19,17 @@ from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from robot_platform.hw.backends.base import (
-    Backend, Commander, LiftDriver, LiftReader, StateSource, check_idle_motors, profile_lowstate_max_age_s,
+    Backend, Commander, LiftDriver, LiftReader, PermissionErrorMotion, StateSource, check_idle_motors,
+    profile_lowstate_max_age_s,
 )
 from robot_platform.hw.cmd_monitor import CmdMonitor, hints_for
 from robot_platform.hw.dds.sdk import init_channel
 from robot_platform.core.robot_profile import RobotProfile
 
 DEFAULT_RELEASE_RAMP_S = 3.0
+# 软急停之后重新接管的刚度渐升时间（负责人 2026-12-11 定 3 s；robot.json control.recover_ramp_s，
+# 与守护层 configs/g1d.json 的 timing.recover_ramp_s 一起改）
+DEFAULT_RECOVER_RAMP_S = 3.0
 
 
 def _smooth(u: float) -> float:
@@ -33,11 +41,16 @@ class LowCmdReleaseRamp:
     """lowcmd 释放过渡，纯计时逻辑（不碰 SDK，便于测试）。
 
     阶段：idle → active（接管）→ releasing（kp、τ 从 1 降到 0）→ idle
-    step() 返回本帧的刚度比例：active 为 1，releasing 中平滑降到 0，idle 为 0。
+    软急停：任何阶段 → disabled（立即，比例 0，不再发帧）→ 下次 start() → recovering（从 0 线性
+    升到 1，用时 recover_s）→ active。
+    step() 返回本帧的刚度比例：active 为 1，releasing 中平滑降到 0，recovering 中线性升到 1，
+    idle / disabled 为 0。
     """
 
-    def __init__(self, release_s: float, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, release_s: float, clock: Callable[[], float] = time.monotonic,
+                 recover_s: float = DEFAULT_RECOVER_RAMP_S) -> None:
         self.release_s = max(1e-3, float(release_s))
+        self.recover_s = max(0.0, float(recover_s))
         self._clock = clock
         self._lock = threading.Lock()
         self.state = "idle"
@@ -46,7 +59,14 @@ class LowCmdReleaseRamp:
 
     def start(self) -> None:
         with self._lock:
-            self.state, self.scale = "active", 1.0
+            if self.state == "disabled" and self.recover_s > 0.0:
+                self.state, self._t0, self.scale = "recovering", self._clock(), 0.0
+            else:
+                self.state, self.scale = "active", 1.0
+
+    def disable(self) -> None:
+        with self._lock:
+            self.state, self.scale = "disabled", 0.0
 
     def release(self) -> None:
         with self._lock:
@@ -61,6 +81,12 @@ class LowCmdReleaseRamp:
                 self.scale = 1.0 - _smooth(u)
                 if u >= 1.0:
                     self.state, self.scale = "idle", 0.0
+            elif self.state == "recovering":
+                u = (self._clock() - self._t0) / self.recover_s
+                if u >= 1.0:
+                    self.state, self.scale = "active", 1.0
+                else:
+                    self.scale = max(0.0, u)
             elif self.state == "active":
                 self.scale = 1.0
             return self.scale
@@ -71,7 +97,11 @@ class LowCmdReleaseRamp:
 
     def ready(self) -> bool:
         with self._lock:
-            return self.state != "releasing"
+            return self.state not in ("releasing", "recovering", "disabled")
+
+    def disabled(self) -> bool:
+        with self._lock:
+            return self.state == "disabled"
 
 
 def scale_frame(kp: Sequence[float], tau: Sequence[float], scale: float) -> Tuple[List[float], List[float]]:
@@ -83,7 +113,8 @@ def scale_frame(kp: Sequence[float], tau: Sequence[float], scale: float) -> Tupl
 class LowCmdCommander(Commander):
     def __init__(self, *, reader: StateSource, monitor: CmdMonitor, idle_motors: Sequence[int], command_topic: str, release_motion_mode: bool,
                  dds_domain: int, network_interface: str, sdk_path: Optional[Path],
-                 release_ramp_s: float = DEFAULT_RELEASE_RAMP_S) -> None:
+                 release_ramp_s: float = DEFAULT_RELEASE_RAMP_S,
+                 recover_ramp_s: float = DEFAULT_RECOVER_RAMP_S) -> None:
         if command_topic != "rt/lowcmd":
             raise ValueError(f"Only rt/lowcmd is implemented, got {command_topic}")
         init_channel(dds_domain, network_interface, sdk_path)
@@ -101,7 +132,7 @@ class LowCmdCommander(Commander):
         self._cmd = unitree_hg_msg_dds__LowCmd_()
         self._pub = ChannelPublisher(command_topic, LowCmd_)
         self._pub.Init()
-        self._ramp = LowCmdReleaseRamp(release_ramp_s)
+        self._ramp = LowCmdReleaseRamp(release_ramp_s, recover_s=recover_ramp_s)
 
     def prepare(self) -> None:
         self._prepare_takeover()
@@ -110,6 +141,10 @@ class LowCmdCommander(Commander):
     def release(self) -> None:
         self._ramp.release()
 
+    def disable(self) -> None:
+        # ArmLoop 在发帧锁里调：返回后不会再有 write()；万一有，write() 也拒绝
+        self._ramp.disable()
+
     def busy(self) -> bool:
         return self._ramp.busy()
 
@@ -117,9 +152,14 @@ class LowCmdCommander(Commander):
         return self._ramp.ready()
 
     def phase(self) -> str:
-        if not self._ramp.busy():
-            return ""
-        return f"释放：刚度下降 · 比例 {self._ramp.scale:.2f}"
+        state = self._ramp.state
+        if state == "releasing":
+            return f"释放：刚度下降 · 比例 {self._ramp.scale:.2f}"
+        if state == "recovering":
+            return f"软急停复位：刚度渐升 · 比例 {self._ramp.scale:.2f}"
+        if state == "disabled":
+            return "软急停：已停发，全部关节失能"
+        return ""
 
     def _prepare_takeover(self) -> None:
         # 每次接管都查：机器人可能在两次接管之间换过状态
@@ -153,8 +193,11 @@ class LowCmdCommander(Commander):
 
     def write(self, q: Sequence[float], kp: Sequence[float], kd: Sequence[float], tau: Sequence[float],
               *, mode_machine: Optional[int] = None) -> None:
-        if self._ramp.busy():
-            kp, tau = scale_frame(kp, tau, self._ramp.step())
+        if self._ramp.disabled():
+            raise PermissionErrorMotion("软急停中：不发帧")
+        scale = self._ramp.step()
+        if scale < 1.0:  # 释放（降）或软急停复位（升）过渡中
+            kp, tau = scale_frame(kp, tau, scale)
         self._cmd.mode_pr = 0
         self._cmd.mode_machine = int(mode_machine or 0)
         n = min(len(q), len(self._cmd.motor_cmd))
@@ -235,6 +278,7 @@ class UnitreeLowCmdBackend(Backend):
                     network_interface=self._iface,
                     sdk_path=self._sdk,
                     release_ramp_s=float(self.profile.control.options.get("release_ramp_s", DEFAULT_RELEASE_RAMP_S)),
+                    recover_ramp_s=float(self.profile.control.options.get("recover_ramp_s", DEFAULT_RECOVER_RAMP_S)),
                 )
             return self._commander
 

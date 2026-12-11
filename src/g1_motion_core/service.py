@@ -164,7 +164,8 @@ class CoreProcess:
 
         def set_waist(ctx: CallContext, a: Dict[str, Any]):
             ctx.touch("waist")
-            core.set_waist(a.get("yaw_rad"), a.get("pitch_rad"))
+            speed = a.get("max_speed_rad_s")
+            core.set_waist(a.get("yaw_rad"), a.get("pitch_rad"), max_speed=None if speed is None else float(speed))
 
         table: Dict[str, Callable[[CallContext, Dict[str, Any]], Any]] = {
             # 只读

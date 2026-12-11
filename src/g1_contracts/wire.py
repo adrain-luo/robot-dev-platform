@@ -18,8 +18,8 @@ framing is needed)::
 Sockets (paths are the core's; tests use a temporary directory):
 
     core.sock   leases, goal / stream / hold, state, platform calls
-    estop.sock  E-STOP only, served by its own thread so it never queues
-                behind task traffic
+    estop.sock  E-STOP and soft E-stop only, served by its own thread so it
+                never queues behind task traffic
 
 Client -> core on core.sock:
 
@@ -43,7 +43,9 @@ Core -> client:
 
 Client -> core on estop.sock (no hello):
 
-    estop         {client, reason}              -> reply {}
+    estop         {client, reason}              -> reply {}   latch and hold
+    disable       {client, reason}              -> reply {}   soft E-stop: stop sending frames at once,
+                                                              joints limp; latched until reset_estop (1.4)
 
 ``Error`` is ``{kind, detail}`` plus ``ack`` (an ``Ack``) when ``kind`` is
 ``rejected``. Kinds: ``rejected`` (a contract rejection: raise
@@ -75,7 +77,7 @@ HEARTBEAT_TIMEOUT_MS = 250      # D5: revoke after this long without any message
 CLIENT_TYPES = ("hello", "heartbeat", "lease", "lease_return", "lease_cancel", "goal", "stream", "hold",
                 "state", "state_at", "safety", "call")
 CORE_TYPES = ("reply", "lease_event")
-ESTOP_TYPES = ("estop",)
+ESTOP_TYPES = ("estop", "disable")
 ERROR_KINDS = ("rejected", "permission", "value", "collision", "busy", "unsupported", "version", "protocol",
                "timeout", "internal")
 

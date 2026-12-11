@@ -46,6 +46,9 @@ class Tee(Commander):
     def prepare(self):
         self.inner.prepare()
 
+    def disable(self):
+        self.inner.disable()
+
     def write(self, q, kp, kd, tau, *, mode_machine=None):
         self.inner.write(q, kp, kd, tau, mode_machine=mode_machine)
         with self._lock:
@@ -416,3 +419,18 @@ def test_lease_speed_travels_over_the_socket(proc, conns):
     with pytest.raises(MotionRejected) as e:
         MotionClient(c).lease([R], "refactor-node", max_speed_rad_s=2.0)
     assert e.value.reason is Reason.INVALID
+
+
+def test_disable_over_estop_sock_stops_the_frames_and_latches(proc, conns):
+    """软急停（contract 1.4）：estop.sock 上的 disable；本机任何程序都能发，不用持有租约。"""
+    proc.core.engage()
+    time.sleep(0.1)
+    other = conns("web-console")
+    other.disable("操作员软急停")
+    n = len(proc.tee.times)
+    time.sleep(0.15)
+    assert len(proc.tee.times) == n, "确认之后不再发帧"
+    assert proc.core.safety().value == "disabled" and proc.server.stats["disables"] == 1
+    assert proc.server.stats["estops"] == 0
+    other.disable("再按一次")
+    assert proc.server.stats["disables"] == 2

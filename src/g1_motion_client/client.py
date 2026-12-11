@@ -183,6 +183,10 @@ class MotionClient:
     def estop(self, reason: str = "") -> None:
         self.conn.estop(reason)
 
+    def disable(self, reason: str = "") -> None:
+        """Soft E-stop (see Connection.disable): frames stop at once, joints limp."""
+        self.conn.disable(reason)
+
     def safety(self) -> SafetyState:
         return SafetyState(self.conn.request("safety").get("safety"))
 

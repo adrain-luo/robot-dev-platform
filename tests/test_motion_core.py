@@ -594,3 +594,74 @@ def test_lease_speed_outside_the_clamp_is_refused_and_takes_nothing(rig, core):
         assert core.status()["leases"] == []
     with pytest.raises(ValueError):
         core.lease([R], "x", max_speed_rad_s=0)
+
+
+# ------------------------------------------------- 软急停（disable，负责人 2026-12-11）
+class DisableCommander(FlagCommander):
+    def __init__(self):
+        super().__init__()
+        self.disabled = False
+
+    def prepare(self):
+        super().prepare()
+        self.disabled = False
+
+    def disable(self):
+        self.disabled = True
+
+    def write(self, q, kp, kd, tau, *, mode_machine=None):
+        assert not self.disabled, "软急停后不该再有 write()"
+        super().write(q, kp, kd, tau, mode_machine=mode_machine)
+
+
+@pytest.fixture
+def drig():
+    profile = active()
+    backend = MockBackend(profile)
+    cmd = DisableCommander()
+    kin = RobotKinematics(profile.urdf, profile.base_link, list(profile.arms))
+    loop = ArmLoop(reader=backend.state(), commander=cmd, kin=kin,
+                   urdf_path=profile.urdf, base_link=profile.base_link)
+    loop.set_max_speed(0.4)
+    yield profile, backend, cmd, loop
+    loop.shutdown()
+    backend.close()
+
+
+def test_disable_revokes_stops_frames_and_latches_until_reset(drig):
+    _, _, cmd, loop = drig
+    core = MotionCore(loop)
+    core.engage()
+    lease = core.lease([R], "task:a")
+    epoch = core.epoch
+    core.disable("操作员")
+    n = cmd.count()
+    time.sleep(0.1)
+    assert cmd.count() == n and cmd.disabled
+    assert lease.cancelled.is_set() and core.epoch > epoch
+    assert core.safety() == SafetyState.DISABLED
+    st = core.status()
+    assert st["disabled"] is True and "软急停" in st["latch_reason"]
+    with pytest.raises(MotionRejected):
+        core.lease([R], "task:b")
+    with pytest.raises(PermissionErrorMotion, match="先复位急停"):
+        core.engage()
+    core.reset_estop()
+    assert core.safety() == SafetyState.RELEASED
+    core.engage()
+    assert core.safety() == SafetyState.NORMAL and not cmd.disabled
+    with core.lease([R], "task:c"):
+        pass
+
+
+def test_disable_without_support_holds_latched_and_raises(rig):
+    """指令出口没有软急停（arm_sdk、记帧的假出口）：不半失能，改成急停锁存保持，并报错。"""
+    _, _, cmd, loop = rig
+    core = MotionCore(loop)
+    core.engage()
+    with pytest.raises(PermissionErrorMotion, match="没有软急停"):
+        core.disable("操作员")
+    n = cmd.count()
+    time.sleep(0.1)
+    assert cmd.count() > n + 3, "帧照发"
+    assert core.latched and core.safety() == SafetyState.ESTOP_LATCHED

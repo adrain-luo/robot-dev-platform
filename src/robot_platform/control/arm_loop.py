@@ -147,6 +147,11 @@ class ArmLoop:
         # 运动禁止（急停锁存）：非空时拒绝新目标、动腰、拖拽、占用；保持、接管、释放照常。
         # 由运控核心（control/motion_core.py）置位 / 清除；检查都在 _lock 里，和设目标不会交错
         self._inhibit: Optional[str] = None
+        # 软急停（负责人 2026-12-11）：非空时已停发、全部关节失能，接管被拒绝，直到 clear_inhibit()（复位急停）。
+        # 只由 disable() 置位；自动的保持路径从不失能
+        self._disabled: Optional[str] = None
+        # 动腰的限速上限（rad/s，None = 只按 max_speed）：软急停复位时腰回 0 用（负责人定 ≤ 0.5 rad/s）
+        self._waist_speed: Optional[float] = None
         # lowstate 过期门控（直写后端用；守护层后端由本体上的守护层自己查，传 None）：
         # 已接管时 lowstate 超过这么久没更新，就不再跟目标，两只手停在当前指令角
         # （拖拽中的手退出拖拽、恢复全刚度），占用全部撤销、新运动一律拒绝，帧照发不停。
@@ -257,8 +262,10 @@ class ArmLoop:
         return self._inhibit
 
     def clear_inhibit(self) -> None:
+        """复位急停：解除运动禁止，也解除软急停（之后可以重新接管）。"""
         with self._lock:
             self._inhibit = None
+            self._disabled = None
 
     @property
     def state_stale(self) -> Optional[str]:
@@ -291,7 +298,8 @@ class ArmLoop:
     def _slew_waist(self, dt: Optional[float] = None) -> None:
         if not self._waist_cmd or not self._waist_target:
             return
-        step = self.max_speed * (self._dt if dt is None else dt)
+        speed = self.max_speed if self._waist_speed is None else min(self.max_speed, self._waist_speed)
+        step = speed * (self._dt if dt is None else dt)
         for idx in self._waist_motors:
             cur = float(self._waist_cmd[idx])
             tgt = float(self._waist_target[idx])
@@ -303,7 +311,11 @@ class ArmLoop:
 
     # ------------------------------------------------------------ 整机：接管 / 释放 / 急停
     def engage(self) -> None:
-        """两只手一起接管：都锁在当前实测角（叠重力前馈），腰锁在当前角。"""
+        """两只手一起接管：都锁在当前实测角（叠重力前馈），腰锁在当前角。
+
+        软急停之后：复位急停（clear_inhibit）之前拒绝；复位后这次接管由指令出口把刚度从 0 渐升。"""
+        if self._disabled:
+            raise PermissionErrorMotion(f"{self._disabled}：先复位急停，再接管")
         if self._commander.busy() and not self._engaged:
             raise PermissionErrorMotion("上次释放还在过渡，稍等再接管")
         if self._state_max_age is not None:
@@ -322,6 +334,7 @@ class ArmLoop:
                     a.owner = None
                 self._waist_cmd = waist_now
                 self._waist_target = dict(waist_now)
+                self._waist_speed = None
                 self._stale = None
                 self._engaged = True
             self._commander.activate()
@@ -351,6 +364,36 @@ class ArmLoop:
         if not self._commander.ready():
             raise PermissionErrorMotion(f"接管过渡中（{self._commander.phase()}），等完成再{what}")
 
+    def disable(self, text: str) -> None:
+        """软急停（操作员的，负责人 2026-12-11）：立即停发、全部关节失能（G1D 手臂和腰会掉）。
+
+        在发帧锁里完成：返回之后不会再有一帧发出。同时像急停锁存一样撤销所有占用、禁止新运动（原因 =
+        text），并拒绝接管，直到 clear_inhibit()。指令出口不支持或没确认（守护层没应答）时抛出，
+        这时改成急停锁存保持（帧照发），不会半失能。"""
+        text = str(text)
+        with self._publish_lock:
+            with self._lock:
+                self._inhibit = text
+                for a in self._arms.values():
+                    a.owner = None
+            try:
+                self._commander.disable()
+            except Exception:
+                self.estop_hold(latch=text)
+                raise
+            with self._lock:
+                self._disabled = text
+                self._engaged = False
+                for a in self._arms.values():
+                    a.float = False
+                self._waist_cmd = None
+                self._waist_target = None
+                self._waist_speed = None
+
+    @property
+    def disabled(self) -> Optional[str]:
+        return self._disabled
+
     def estop_hold(self, *, latch: Optional[str] = None) -> None:
         """两只手都退出拖拽、锁在当前实测角；腰也锁住。
 
@@ -370,6 +413,7 @@ class ArmLoop:
             if self._waist_cmd is not None:
                 self._waist_cmd = waist_now
                 self._waist_target = dict(waist_now)
+            self._waist_speed = None
 
     def hold_arm(self, arm: str) -> None:
         """只停这一只手：锁在当前实测角（另一只手、腰、拖拽状态都不动）。任务自己中止时用。"""
@@ -396,7 +440,15 @@ class ArmLoop:
         with self._lock:
             return {name: a.cmd_q.copy() for name, a in self._arms.items()}
 
-    def set_waist(self, yaw_rad: Optional[float] = None, pitch_rad: Optional[float] = None) -> None:
+    def set_waist(self, yaw_rad: Optional[float] = None, pitch_rad: Optional[float] = None, *,
+                  max_speed: Optional[float] = None) -> None:
+        """腰走到目标角。max_speed（rad/s）：这次动腰的限速上限，只会比 max_speed 更慢（软急停复位时
+        腰回 0 用 ≤ 0.5 rad/s）；None = 照 max_speed。"""
+        cap = None
+        if max_speed is not None:
+            cap = float(max_speed)
+            if not (np.isfinite(cap) and cap > 0):
+                raise ValueError("腰的限速上限必须是正数")
         if self._waist is None:
             raise PermissionErrorMotion(f"{self.profile.name} 没有可控的腰")
         if not self._waist.movable:
@@ -415,6 +467,7 @@ class ArmLoop:
                     raise ValueError(f"{self.profile.name} 的腰没有{'俯仰' if role == 'pitch' else role}轴")
                 j = self._waist.joint(role)
                 self._waist_target[j.motor] = _clamp_span(float(value), j.limit_rad)
+            self._waist_speed = cap
 
     def hold_waist(self) -> None:
         """停在当前实测角（取消未走完的腰目标）。"""
@@ -424,6 +477,7 @@ class ArmLoop:
                 raise PermissionErrorMotion("先接管再停腰")
             self._waist_cmd = waist_now
             self._waist_target = dict(waist_now)
+            self._waist_speed = None
 
     # ------------------------------------------------------------ 单臂：拖拽 / 前馈 / 目标
     def _pick(self, arm: Optional[str]) -> List[_ArmState]:
@@ -744,6 +798,9 @@ class ArmLoop:
             "last_error": self._last_err,
             # 急停锁存等运动禁止的原因（None = 没禁止）
             "inhibited": self._inhibit,
+            # 软急停：已停发、全部关节失能（None = 没有）；复位急停后才能重新接管
+            "disabled": self._disabled,
+            "waist_speed_cap_rad_s": self._waist_speed,
             # lowstate 过期的原因（None = 没过期或不检查）；过期时 ready 为 False
             "state_stale": stale,
             "lowstate_max_age_ms": None if self._state_max_age is None else round(self._state_max_age * 1000),
@@ -882,7 +939,9 @@ class ArmLoop:
                                     self._slew(a, dt)
                             self._slew_waist(dt)
                     with self._publish_lock:
-                        self._publish()
+                        # 软急停可能发生在本拍读 engaged 之后、拿到发帧锁之前：锁里再查一次
+                        if self._engaged or self._commander.busy():
+                            self._publish()
                     self._last_err = None
                 elif self._waist_cmd is not None:
                     self._clear_waist()
